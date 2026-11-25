@@ -1,7 +1,7 @@
-# 🧬 Codeine — Universal MCP Server for LLM Context Offloading
+# 🧬 Codeine — Universal MCP Server for LLM Context Offloading + Reversible Anonymization
 
 [![CI](https://github.com/sebadevlife-cmd/codeine-mcp/actions/workflows/ci.yml/badge.svg)](../../actions)
-[![Tests](https://img.shields.io/badge/tests-27%2F27-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-106%2F106-brightgreen)]()
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)]()
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-green)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)]()
@@ -10,6 +10,10 @@
 (Claude, GPT) — explore, understand and edit codebases, inspect databases and
 analyze APIs while consuming **~90 % fewer tokens**. It replaces "read the
 whole file" workflows with AST-aware surgical operations.
+
+Since v1.1 it also carries a **reversible anonymization layer**: personal data,
+credentials, tokens and company names can be swapped for opaque tokens before
+they reach a model, a log or a ticket, and restored exactly afterwards.
 
 ## How it saves tokens
 
@@ -22,6 +26,57 @@ whole file" workflows with AST-aware surgical operations.
 | `Edit` + pray | `surgical_patch` → Tree-sitter-validated, rejects bad syntax **before** writing |
 | Pasting raw build logs | `run_pruned_command` → head + error lines + tail, omission markers |
 | Dumping huge API JSONs | `inspect_external_schema` → distilled schemas from `.env`-detected services |
+
+## Reversible anonymization (v1.1)
+
+Sensitive data rarely needs to travel in clear. `anonymize_text` replaces
+every sensitive value with an **opaque, self-contained token**; `reveal_text`
+restores the exact original text. Nothing is lost and nothing is stored: the
+tokens carry their own ciphertext, so the same key restores them in any
+process, on any machine, after any restart.
+
+```text
+Input    Contacto: María José de la Torre, maria.torre@acme.es, OPENAI_API_KEY=sk-proj-…
+Anonym.  Contacto: [PERSON_8ae2f7677a6c.dTb7… .sSR1…], [EMAIL_0f3c9d21b7e4.QkxV… .xli7…], OPENAI_API_KEY=[OPENAI_KEY_ee04f3d93504.sA0N… .eSYw…]
+Reveal   Contacto: María José de la Torre, maria.torre@acme.es, OPENAI_API_KEY=sk-proj-…   ← byte-for-byte identical
+```
+
+| Property | How |
+|---|---|
+| Reversible | Each token is `[TYPE_id.ciphertext.tag]`: the value is encrypted with a keystream derived (HKDF) from a local key and authenticated with an HMAC tag; `reveal_text` verifies the tag before decrypting |
+| Deterministic | The same value in the same `scope` always yields the same token, so a person or company keeps one stable pseudonym across runs and documents |
+| Scope-bound | Tokens minted under `scope="tenant-a"` are left untouched when revealed under another scope (tampered or foreign tokens never raise, they just stay as they are) |
+| Vault-less | No database, no mapping table — only the key. Two processes with the same key reveal each other's tokens |
+| Idempotent | Anonymizing already-anonymized text changes nothing; tokens are never nested |
+| Self-contained | Standard library only (`hmac`, `hashlib`): no new dependency, no compilation, same offline story as the rest of Codeine |
+
+**Key** — resolved in this order: `CODEINE_ANON_KEY` (hex, base64url or a
+passphrase) → the key file at `CODEINE_ANON_KEY_FILE` (default
+`~/.codeine/anon.key`, created automatically with 32 random bytes and mode
+`0600`). `key_fingerprint` in every response tells you which key is in play,
+so you can confirm two machines share one. Lose the key and the tokens stay
+opaque — by design.
+
+**What it detects** (validated, to keep ordinary text and code untouched):
+
+| Group | Types |
+|---|---|
+| Credentials | `OPENAI_KEY`, `ANTHROPIC_KEY`, `GITHUB_TOKEN`, `GITLAB_TOKEN`, `SLACK_TOKEN`, `GOOGLE_KEY`, `AWS_KEY`, `STRIPE_KEY`, `SENDGRID_KEY`, `TELEGRAM_BOT`, `SLACK_WEBHOOK`, `ZAPIER_WEBHOOK`, `JWT`, `BEARER`, `PRIVATE_KEY`, `URL_CRED`, `SECRET` (`password = …`, `"token": "…"`, YAML, JSON, `.env`) |
+| Personal data | `EMAIL`, `PHONE`, `ES_DNI`, `ES_NIE`, `ES_CIF` (checksum-validated), `IBAN` (mod-97 validated), `CARD` (Luhn validated), `IPV4` (public only), `PERSON`, `ADDRESS` (cue-based) |
+| Companies | `COMPANY` (legal suffix such as `S.L.`, `GmbH`, `Inc.` or cues like `Empresa:`, `Cliente:`) plus any names you pass in `extra_terms` (tokenized as `TERM`) |
+
+Cue-based detectors (`PERSON`, `ADDRESS`, cue form of `COMPANY`) are
+heuristics: they need an explicit cue (`Nombre:`, `Dirección:`, `Sr.`) to fire
+and favor precision over recall. Pass `types=[…]` to narrow detection and
+`extra_terms=[…]` for names only you know are sensitive.
+
+The same engine is available without an MCP client:
+
+```bash
+echo 'Contacto: Juan Pérez, juan@acme.es' | codeine-anonymize anonymize --scope tickets
+echo '[PERSON_…]' | codeine-anonymize reveal --scope tickets
+echo 'postgres://user:pass@host/db' | codeine-anonymize detect
+```
 
 ## Cross-platform (Windows / macOS / Linux) — zero local compilation
 
@@ -72,11 +127,37 @@ The server speaks standard MCP over stdio:
 { "command": "codeine-mcp", "args": [] }
 ```
 
+## Connect to opencode
+
+Add it once globally (every project), in `~/.config/opencode/opencode.jsonc`:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "codeine": { "type": "local", "command": ["codeine-mcp"] }
+    }
+  }
+}
+```
+
+Tools appear as `codeine_get_file_skeleton`, `codeine_anonymize_text`,
+`codeine_reveal_text`, `codeine_detect_sensitive`, … Check with
+`opencode mcp list`. The server ships its anonymization rule in its MCP
+instructions, so the agent is told when to use it.
+
 ## Golden rule (put in CLAUDE.md or your agent's system prompt)
 
 > **STRICT CONTEXT RULE:** Never Read/cat whole code files. ALWAYS use
 > codeine's `search_symbols` or `get_file_skeleton` first, then
 > `read_symbol` / `surgical_patch` for surgical interaction.
+
+> **REVERSIBLE ANONYMIZATION RULE:** Before sending, logging or pasting
+> sensitive data (personal data, credentials, tokens, companies) into an LLM,
+> log, ticket, issue or commit, pass it through `anonymize_text`. Use
+> `reveal_text` only at the final trusted destination. Never write secrets
+> in clear.
 
 Variant in Spanish, for Spanish-prompted agents:
 
@@ -85,7 +166,12 @@ Variant in Spanish, for Spanish-prompted agents:
 > `get_file_skeleton` de codeine primero, y `read_symbol` o `surgical_patch`
 > para interactuar quirúrgicamente con el código.
 
-## The 7 tools
+> **REGLA DE ANONIMIZACIÓN REVERSIBLE:** Antes de enviar, registrar o pegar
+> datos sensibles (personales, credenciales, tokens, empresas) a un LLM, log,
+> ticket, issue o commit, pásalos por `anonymize_text`. Usa `reveal_text`
+> solo en el destino final de confianza. Nunca escribas secretos en claro.
+
+## The 10 tools
 
 | Tool | What it does |
 |---|---|
@@ -96,6 +182,9 @@ Variant in Spanish, for Spanish-prompted agents:
 | `surgical_patch(file_path, symbol_name, new_code, workspace_root)` | Replaces one symbol block; **validates syntax first, refuses to write on error**; re-indexes on success. Accepts `func` or `Class.method` |
 | `run_pruned_command(command, workspace_root, timeout)` | Shell with smart pruning: success → last 25 lines; failure → head 10 + error patterns + tail 25 |
 | `inspect_external_schema(service, target, workspace_root)` | `.env`-aware distilled schemas (below) |
+| `anonymize_text(text, scope?, types?, extra_terms?)` | Reversibly replaces sensitive data with opaque tokens → JSON `{text, count, entities[{type, token, start, end}], key_fingerprint}` |
+| `reveal_text(text, scope?)` | Restores the originals behind every token that verifies → JSON `{text, revealed, unrevealed, key_fingerprint}` |
+| `detect_sensitive(text, types?, extra_terms?)` | Lists what is sensitive without exposing the values → JSON `{count, entities[{type, token, start, end}]}` |
 
 ### Supported languages
 
@@ -124,7 +213,11 @@ codeine-mcp (stdio)
  │                incremental: mtime + sha256, only re-parses changed files
  ├─ runner.py     subprocess + heuristic log pruning
  ├─ connectors.py .env parsing + distilled external inspectors
- └─ server.py     FastMCP tool surface (7 tools, compact text responses)
+ ├─ server.py     FastMCP tool surface (7 context-offloading tools, compact text responses)
+ ├─ anonymize.py  reversible tokens + checksum-validated detectors (stdlib HMAC/HKDF only)
+ ├─ anonymize_mcp.py  anonymize_text / reveal_text / detect_sensitive + the usage rule
+ ├─ anonymize_cli.py  `codeine-anonymize` (stdin → one JSON object on stdout)
+ └─ app.py        `codeine-mcp` entry point: server.py + anonymization layer (10 tools)
 ```
 
 The index self-hides: `.codeine/.gitignore` (containing `*`) is created
@@ -136,8 +229,9 @@ build vendor .next …`) are skipped.
 ```bash
 git clone <repo> && cd codeine-mcp
 pip install -e '.[dev,postgres]'
-pytest            # 27 tests: skeletons, BM25, impact, patch rejection,
-                  # pruning, connectors, cross-OS guarantees — all offline
+pytest            # 106 tests: skeletons, BM25, impact, patch rejection,
+                   # pruning, connectors, cross-OS guarantees, reversible
+                   # anonymization (round trip, scopes, detectors, CLI) — all offline
 ```
 
 CI runs the full suite on an **ubuntu / macos / windows × Python 3.11/3.12/3.13

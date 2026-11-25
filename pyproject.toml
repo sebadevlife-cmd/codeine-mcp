@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "codeine-mcp"
-version = "1.0.0"
-description = "Codeine - Universal MCP server for LLM context offloading: AST skeletons, BM25 symbol search, surgical patches, smart log pruning and distilled external schemas."
+version = "1.1.0"
+description = "Codeine - Universal MCP server for LLM context offloading plus reversible anonymization: AST skeletons, BM25 symbol search, surgical patches, smart log pruning, distilled external schemas, and opaque key-reversible tokens for personal data, credentials, tokens and companies."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Codeine contributors" }]
-keywords = ["mcp", "llm", "context", "tree-sitter", "code-intelligence", "bm25"]
+keywords = ["mcp", "llm", "context", "tree-sitter", "code-intelligence", "bm25", "anonymization", "pseudonymization", "pii", "privacy", "data-protection"]
 classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -31,7 +31,8 @@ postgres = ["pg8000>=1.30"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]
-codeine-mcp = "codeine.server:main"
+codeine-mcp = "codeine.app:main"
+codeine-anonymize = "codeine.anonymize_cli:main"
 
 [tool.setuptools.package-dir]
 "" = "src"
