@@ -11,10 +11,52 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import datetime
+import functools
+import inspect
+import os
+import time
 
 from mcp.server.fastmcp import FastMCP
 
 from . import connectors, indexer, parser, runner
+
+# --------------------------------------------------------------------------
+# Opt-in activity log (metadata only)
+# --------------------------------------------------------------------------
+# Disabled unless CODEINE_ACTIVITY_LOG=1. Argument *values* are never written
+# (they can carry commands, source code or secrets): only tool name, argument
+# names with value lengths, duration and output size. The file is rotated at
+# LOG_MAX_BYTES, keeping a single ``.1`` backup.
+
+LOG_DIR = Path.home() / ".codeine"
+LOG_FILE = LOG_DIR / "activity.log"
+LOG_MAX_BYTES = 1_000_000
+
+
+def _log_enabled() -> bool:
+    return os.environ.get("CODEINE_ACTIVITY_LOG", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _describe_args(kwargs: dict) -> str:
+    parts = []
+    for key, value in kwargs.items():
+        size = len(value) if isinstance(value, (str, bytes, list, tuple, dict)) else None
+        parts.append(f"{key}(len={size})" if size is not None else f"{key}(<{type(value).__name__}>)")
+    return ", ".join(parts)
+
+
+def _write_log(line: str) -> None:
+    if not _log_enabled():
+        return
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        if LOG_FILE.exists() and LOG_FILE.stat().st_size >= LOG_MAX_BYTES:
+            os.replace(LOG_FILE, LOG_FILE.with_name(LOG_FILE.name + ".1"))
+        with LOG_FILE.open("a", encoding="utf-8") as fh:
+            fh.write(line)
+    except Exception:
+        pass
 
 mcp = FastMCP(
     "codeine",
@@ -25,6 +67,57 @@ mcp = FastMCP(
         "surgical_patch to edit, run_pruned_command for builds/tests."
     ),
 )
+
+_orig_tool = mcp.tool
+
+
+def _tool_with_logging(*dargs, **dkwargs):
+    dec = _orig_tool(*dargs, **dkwargs)
+
+    def decorator(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            if not _log_enabled():
+                return fn(*args, **kwargs)
+            tool_name = fn.__name__
+            ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            try:
+                bound = inspect.signature(fn).bind(*args, **kwargs)
+                bound.apply_defaults()
+                call = dict(bound.arguments)
+            except TypeError:
+                call = dict(kwargs)
+            arg_desc = _describe_args(call)
+            start = time.time()
+            try:
+                res = fn(*args, **kwargs)
+            except Exception as e:
+                _write_log(f"[{ts}] [{tool_name}] {arg_desc} -> ERROR: {type(e).__name__}\n")
+                raise
+            dur = time.time() - start
+            chars_out = len(res) if isinstance(res, str) else 0
+            est_tokens_out = round(chars_out / 4)
+            savings_note = ""
+            if tool_name == "get_file_skeleton" and not str(res).startswith("[ERROR]"):
+                try:
+                    _, abs_f = _resolve(call.get("workspace_root", "."), call.get("file_path", ""))
+                    full_len = abs_f.stat().st_size
+                    if full_len > 0:
+                        saved = max(0, round((full_len - chars_out) / 4))
+                        pct = max(0, round((1 - chars_out / full_len) * 100))
+                        savings_note = (f" | full file ~{round(full_len / 4)} tokens,"
+                                        f" ~{saved} saved ({pct}% reduction)")
+                except Exception:
+                    pass
+            _write_log(f"[{ts}] [{tool_name}] {arg_desc} -> {dur:.2f}s | ~{est_tokens_out} tokens{savings_note}\n")
+            return res
+
+        return dec(wrapper)
+
+    return decorator
+
+
+mcp.tool = _tool_with_logging
 
 
 # --------------------------------------------------------------------------

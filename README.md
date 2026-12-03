@@ -1,7 +1,7 @@
 # 🧬 Codeine — Universal MCP Server for LLM Context Offloading + Reversible Anonymization
 
 [![CI](https://github.com/sebadevlife-cmd/codeine-mcp/actions/workflows/ci.yml/badge.svg)](../../actions)
-[![Tests](https://img.shields.io/badge/tests-106%2F106-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-149%2F149-brightgreen)]()
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)]()
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-green)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)]()
@@ -229,7 +229,7 @@ build vendor .next …`) are skipped.
 ```bash
 git clone <repo> && cd codeine-mcp
 pip install -e '.[dev,postgres]'
-pytest            # 106 tests: skeletons, BM25, impact, patch rejection,
+pytest            # 149 tests: skeletons, BM25, impact, patch rejection,
                    # pruning, connectors, cross-OS guarantees, reversible
                    # anonymization (round trip, scopes, detectors, CLI) — all offline
 ```

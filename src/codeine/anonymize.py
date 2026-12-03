@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import os
 import re
 import secrets
@@ -226,7 +227,11 @@ _PERSON_CUE = (
 _COMPANY_CUE = r"(?i:empresa|compañ[íi]a|sociedad|cliente|raz[óo]n\s+social|organizaci[óo]n|customer|company|client|tenant)"
 _ADDRESS_CUE = r"(?i:direcci[óo]n|domicilio|address)"
 _STREET = r"(?i:Calle|Avenida|Avda\.|Paseo|Plaza|Camino|Carretera|Pol[íi]gono|Callej[óo]n|Ronda|Traves[íi]a|Urbanizaci[óo]n)"
-_LEGAL = r"(?:S\.?\s?L\.?U?\.?|S\.?\s?A\.?U?\.?|SLU|SAL|SL|SA|Ltd\.?|Limited|Inc\.?|LLC|GmbH|Corp\.?|Corporation|C[íi]a\.?)"
+_LEGAL = (
+    r"(?:S\.?\s?L\.?U?\.?|S\.?\s?A\.?U?\.?|S\.?\s?R\.?\s?L\.?|S\.?\s?A\.?\s?S\.?"
+    r"|S\.?\s?A\.?\s+de\s+C\.?\s?V\.?|SLU|SAL|SL|SA|SRL|SAS|SpA|Ltda\.?"
+    r"|Ltd\.?|Limited|Inc\.?|LLC|GmbH|Corp\.?|Corporation|C[íi]a\.?)"
+)
 _SECRET_KEY = (
     r"(?:password|passwd|pwd|[\w-]*secret|[\w-]*token|api[_-]?key|apikey|access[_-]?key"
     r"|auth|authorization|credentials?|private[_-]?key)"
@@ -312,6 +317,70 @@ def _valid_card(match: re.Match[str], _text: str) -> Verdict:
     return _luhn_ok(digits)
 
 
+_IPV6_DOC = ipaddress.IPv6Network("2001:db8::/32")
+
+
+def _valid_es_nss(match: re.Match[str], _text: str) -> Verdict:
+    digits = re.sub(r"\D", "", match.group(_group_of(match)))
+    if len(digits) != 12:
+        return None
+    province, subscriber, control = int(digits[:2]), int(digits[2:10]), int(digits[10:12])
+    if not (1 <= province <= 53 or province == 66):
+        return None
+    base = province * 10_000_000 + subscriber if subscriber < 10_000_000 else int(digits[:10])
+    return base % 97 == control
+
+
+def _valid_us_ssn(match: re.Match[str], _text: str) -> Verdict:
+    digits = re.sub(r"\D", "", match.group(_group_of(match)))
+    if len(digits) != 9:
+        return None
+    area, group, serial = int(digits[:3]), int(digits[3:5]), int(digits[5:9])
+    if area in (0, 666) or area >= 900 or group == 0 or serial == 0:
+        return None
+    return True
+
+
+def _valid_ar_cuit(match: re.Match[str], _text: str) -> Verdict:
+    digits = re.sub(r"\D", "", match.group(_group_of(match)))
+    if len(digits) != 11:
+        return None
+    weights = (5, 4, 3, 2, 7, 6, 5, 4, 3, 2)
+    rem = 11 - (sum(int(digit) * weight for digit, weight in zip(digits[:10], weights)) % 11)
+    expected = 0 if rem == 11 else 9 if rem == 10 else rem
+    return int(digits[10]) == expected
+
+
+def _valid_br_cpf(match: re.Match[str], _text: str) -> Verdict:
+    digits = re.sub(r"\D", "", match.group(_group_of(match)))
+    if len(digits) != 11 or len(set(digits)) == 1:
+        return None
+    first = (sum(int(digits[i]) * (10 - i) for i in range(9)) * 10) % 11
+    first = 0 if first == 10 else first
+    second = (sum(int(digits[i]) * (11 - i) for i in range(10)) * 10) % 11
+    second = 0 if second == 10 else second
+    return int(digits[9]) == first and int(digits[10]) == second
+
+
+def _valid_cl_rut(match: re.Match[str], _text: str) -> Verdict:
+    compact = re.sub(r"[.\-]", "", match.group(_group_of(match))).upper()
+    if len(compact) < 8 or not compact[:-1].isdigit():
+        return None
+    body, dv = compact[:-1], compact[-1]
+    total = 0
+    for idx, ch in enumerate(reversed(body)):
+        total += int(ch) * (2 + (idx % 6))
+    rem = 11 - (total % 11)
+    expected = "0" if rem == 11 else "K" if rem == 10 else str(rem)
+    return dv == expected
+
+
+def _valid_eth_checksum(match: re.Match[str], _text: str) -> Verdict:
+    value = match.group(_group_of(match))
+    hex_body = value[2:]
+    return any("A" <= ch <= "F" for ch in hex_body) and any("a" <= ch <= "f" for ch in hex_body)
+
+
 def _valid_ipv4(match: re.Match[str], _text: str) -> Verdict:
     first, second, third, fourth = (int(part) for part in match.group(0).split("."))
     if max(first, second, third, fourth) < 100:
@@ -319,6 +388,27 @@ def _valid_ipv4(match: re.Match[str], _text: str) -> Verdict:
     if first in (0, 10, 127) or first >= 224 or (first == 100 and 64 <= second <= 127):
         return None
     if (first == 169 and second == 254) or (first == 172 and 16 <= second <= 31) or (first == 192 and second == 168):
+        return None
+    return True
+
+
+def _valid_ipv6(match: re.Match[str], _text: str) -> Verdict:
+    raw = match.group(0)
+    try:
+        addr = ipaddress.IPv6Address(raw)
+    except ValueError:
+        return None
+    if addr.is_loopback or addr.is_unspecified or addr.is_link_local or addr in _IPV6_DOC:
+        return None
+    return True
+
+
+def _valid_mac(match: re.Match[str], _text: str) -> Verdict:
+    raw = match.group(0)
+    if ":" in raw and "-" in raw:
+        return None
+    compact = raw.replace(":", "").replace("-", "").lower()
+    if compact in ("0" * 12, "f" * 12):
         return None
     return True
 
@@ -371,34 +461,71 @@ class _Detector:
 
 def _detectors() -> list[_Detector]:
     return [
-        _Detector("PRIVATE_KEY", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----")),
+        # --- Credentials, keys, tokens & webhooks ---
+        _Detector("PRIVATE_KEY", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----")),
+        _Detector("AZURE_CONN", re.compile(r"DefaultEndpointsProtocol=https?;AccountName=[^;\s\"']+;AccountKey=[A-Za-z0-9+/=]{20,}(?:;[^\s\"']*)?")),
         _Detector("SLACK_WEBHOOK", re.compile(r"https://hooks\.slack\.com/services/T[A-Za-z0-9]+/B[A-Za-z0-9]+/[A-Za-z0-9]+")),
+        _Detector("DISCORD_WEBHOOK", re.compile(r"https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]+")),
         _Detector("ZAPIER_WEBHOOK", re.compile(r"https://hooks\.zapier\.com/hooks(?:Catch)?/[A-Za-z]+/\d+/[A-Za-z0-9]+")),
         _Detector("URL_CRED", re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s/:@?#]+:[^\s/@?#]+@[^\s<>\"']+")),
         _Detector("JWT", re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])")),
         _Detector("BEARER", re.compile(r"(?i:\b(?:Bearer|Basic|Token)\s+)[A-Za-z0-9\-._~+/=]{16,}(?![A-Za-z0-9\-._~+/])")),
+        _Detector("SESSION_COOKIE", re.compile(r"(?<![\w-])(?:sessionid|JSESSIONID|PHPSESSID|connect\.sid|agora_session|__Secure-[\w-]+|__Host-[\w-]+)=(?P<value>[A-Za-z0-9%._~+/=-]{12,})")),
         _Detector("ANTHROPIC_KEY", re.compile(r"(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{24,}(?![A-Za-z0-9_-])")),
         _Detector("OPENAI_KEY", re.compile(r"(?<![A-Za-z0-9_-])sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")),
         _Detector("GITHUB_TOKEN", re.compile(r"(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})(?![A-Za-z0-9])")),
         _Detector("GITLAB_TOKEN", re.compile(r"(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")),
+        _Detector("HUGGINGFACE_TOKEN", re.compile(r"(?<![A-Za-z0-9_])hf_[A-Za-z0-9]{20,}(?![A-Za-z0-9_])")),
+        _Detector("NPM_TOKEN", re.compile(r"(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{30,}(?![A-Za-z0-9_])")),
+        _Detector("PYPI_TOKEN", re.compile(r"(?<![A-Za-z0-9_-])pypi-[A-Za-z0-9_-]{30,}(?![A-Za-z0-9_-])")),
         _Detector("SLACK_TOKEN", re.compile(r"(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9-])")),
         _Detector("GOOGLE_KEY", re.compile(r"(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])")),
         _Detector("AWS_KEY", re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Z0-9])")),
-        _Detector("STRIPE_KEY", re.compile(r"(?<![A-Za-z0-9_])[ps]k_live_[A-Za-z0-9]{10,}(?![A-Za-z0-9])")),
+        _Detector("STRIPE_KEY", re.compile(r"(?<![A-Za-z0-9_])(?:[psr]k_live_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9]{16,})(?![A-Za-z0-9])")),
         _Detector("SENDGRID_KEY", re.compile(r"(?<![A-Za-z0-9_])SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")),
         _Detector("TELEGRAM_BOT", re.compile(r"(?<!\d)\d{8,10}:[A-Za-z0-9_-]{30,45}(?![A-Za-z0-9_-])")),
+        # --- Contact, financial & crypto ---
         _Detector("EMAIL", re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w.-])")),
         _Detector("IBAN", re.compile(r"(?<![A-Z0-9])" + _iban_pattern() + r"(?![A-Z0-9])"), _valid_iban),
+        _Detector("SWIFT_BIC", re.compile(r"(?<![\w-])(?i:SWIFT(?:/BIC)?|BIC(?:/SWIFT)?)[\"']?\s*[:=#]?\s*[\"']?(?P<value>[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)(?![A-Z0-9])")),
         _Detector("CARD", re.compile(r"(?<![\w.-])\d(?:[ -]?\d){11,18}(?!\d)"), _valid_card),
+        _Detector("CRYPTO_WALLET", re.compile(r"(?<![A-Za-z0-9])bc1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{38,59}(?![A-Za-z0-9])")),
+        _Detector("CRYPTO_WALLET", re.compile(r"(?<![A-Za-z0-9])0x[0-9a-fA-F]{40}(?![A-Za-z0-9])"), _valid_eth_checksum),
+        _Detector("CRYPTO_WALLET", re.compile(r"(?<![\w-])(?i:wallet|billetera|ethereum|eth|btc|bitcoin|crypto(?:\s+address)?)[\"']?\s*[:=#]\s*[\"']?(?P<value>0x[0-9a-fA-F]{40}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|bc1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{38,59})(?![A-Za-z0-9])")),
+        # --- Government & tax IDs (ES, EU, US, LATAM) ---
+        _Detector("ES_NSS", re.compile(r"(?<!\d)\d{2}[/-]\d{8}[/-]\d{2}(?!\d)"), _valid_es_nss),
+        _Detector("ES_NSS", re.compile(r"(?<![\w-])(?i:NSS|NUSS|NAF|Seguridad\s+Social)[\"']?\s*[:=#]?\s*[\"']?(?P<value>\d{2}[\s/-]?\d{8}[\s/-]?\d{2})(?!\d)"), _valid_es_nss),
         _Detector("ES_CIF", re.compile(r"(?<![A-Za-z0-9])[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J](?![A-Za-z0-9])"), _valid_cif),
         _Detector("ES_NIE", re.compile(r"(?<![A-Za-z0-9])[XYZ]\d{7}[A-Z](?![A-Za-z0-9])"), _valid_nie),
         _Detector("ES_DNI", re.compile(r"(?<!\d)\d{8}[A-Z](?![A-Za-z0-9])"), _valid_dni),
+        _Detector("US_SSN", re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)"), _valid_us_ssn),
+        _Detector("US_SSN", re.compile(r"(?<![\w-])(?i:SSN|Social\s+Security(?:\s+Number)?)[\"']?\s*[:=#]?\s*[\"']?(?P<value>\d{3}[\s-]?\d{2}[\s-]?\d{4})(?!\d)"), _valid_us_ssn),
+        _Detector("AR_CUIT", re.compile(r"(?<!\d)(?:20|23|24|27|30|33|34)-\d{8}-\d(?!\d)"), _valid_ar_cuit),
+        _Detector("AR_CUIT", re.compile(r"(?<![\w-])(?i:CUIT|CUIL)[\"']?\s*[:=#]?\s*[\"']?(?P<value>(?:20|23|24|27|30|33|34)-?\d{8}-?\d)(?!\d)"), _valid_ar_cuit),
+        _Detector("BR_CPF", re.compile(r"(?<!\d)\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)"), _valid_br_cpf),
+        _Detector("BR_CPF", re.compile(r"(?<![\w-])(?i:CPF)[\"']?\s*[:=#]?\s*[\"']?(?P<value>\d{3}\.?\d{3}\.?\d{3}-?\d{2})(?!\d)"), _valid_br_cpf),
+        _Detector("CL_RUT", re.compile(r"(?<!\d)\d{1,2}\.\d{3}\.\d{3}-[0-9Kk](?![A-Za-z0-9])"), _valid_cl_rut),
+        _Detector("CL_RUT", re.compile(r"(?<![\w-])(?i:RUT|RUN)[\"']?\s*[:=#]?\s*[\"']?(?P<value>\d{1,2}\.?\d{3}\.?\d{3}-[0-9Kk])(?![A-Za-z0-9])"), _valid_cl_rut),
+        _Detector("MX_CURP", re.compile(r"(?<![A-Z0-9])[A-Z][AEIOUX][A-Z]{2}\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[HM](?:AS|BC|BS|CC|CL|CM|CS|CH|DF|DG|GT|GR|HG|JC|MC|MN|MS|NT|NL|OC|PL|QT|QR|SP|SL|SR|TC|TS|TL|VZ|YN|ZS|NE)[B-DF-HJ-NP-TV-Z]{3}[0-9A-Z]\d(?![A-Z0-9])")),
+        _Detector("MX_RFC", re.compile(r"(?<![\w-])(?i:RFC)[\"']?\s*[:=#]?\s*[\"']?(?P<value>[A-ZÑ&]{3,4}\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[A-Z0-9]{3})(?![A-Z0-9])")),
+        _Detector("EU_VAT", re.compile(r"(?<![\w-])(?i:NIF-IVA|VAT(?:\s+(?:ID|No\.?|Number))?|IVA\s+intracomunitario|Tax\s+ID)[\"']?\s*[:=#]?\s*[\"']?(?P<value>(?:AT|BE|BG|CY|CZ|DE|DK|EE|EL|ES|FI|FR|GB|HR|HU|IE|IT|LT|LU|LV|MT|NL|PL|PT|RO|SE|SI|SK)[A-Z0-9]{8,12})(?![A-Z0-9])")),
+        _Detector("PASSPORT", re.compile(r"(?<![\w-])(?i:pasaporte|passport(?:\s+(?:no\.?|number|#))?)[\"']?\s*[:=#]?\s*[\"']?(?P<value>(?=[A-Z0-9-]*\d)[A-Z0-9]{6,12})(?![A-Z0-9])")),
+        # --- Network & device ---
+        _Detector("MAC_ADDRESS", re.compile(r"(?<![0-9A-Fa-f:-])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])"), _valid_mac),
+        _Detector("IPV6", re.compile(r"(?<![A-Fa-f0-9:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![A-Fa-f0-9:])"), _valid_ipv6),
         _Detector("IPV4", re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])"), _valid_ipv4),
+        # --- Phone & generic secrets ---
         _Detector("PHONE", re.compile(r"(?<![\w+.-])(?:\+34[ -]?)?[6789]\d{2}[ -]?\d{3}[ -]?\d{3}(?![\w-])|(?<![\w+.-])\+(?:\d[ -]?){6,14}\d(?![\d])")),
         _Detector("SECRET", re.compile(
             rf"(?<![\w-])[\"']?{_SECRET_KEY}[\"']?\s*[:=]\s*(?P<value>[\"'][^\"'\n]{{6,}}?[\"']|[^\s\"',;<>()\[\]{{}}]{{6,}})",
             re.IGNORECASE,
         ), _valid_secret),
+        # --- Personal, health, vehicle, location & organizations ---
+        _Detector("BIRTH_DATE", re.compile(r"(?<![\w-])(?i:fecha\s+de\s+nacimiento|f\.\s*nac\.?|nacid[oa]\s+el|date\s+of\s+birth|dob|birthdate)[\"']?\s*[:=]?\s*[\"']?(?P<value>\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}\s+de\s+[a-záéíóú]+\s+de\s+\d{4})")),
+        _Detector("HEALTH_ID", re.compile(r"(?<![\w-])(?i:historia\s+cl[íi]nica|nhc|tarjeta\s+sanitaria|cip\s+sanitario|mrn|medical\s+record(?:\s+(?:no\.?|number|#))?|n[º°]?\s*afiliad[oa]|p[óo]liza\s+m[ée]dica|patient\s+id)[\"']?\s*[:=#]?\s*[\"']?(?P<value>[A-Z0-9][A-Z0-9/-]{4,24})(?![A-Z0-9])")),
+        _Detector("MEDICAL_NOTE", re.compile(r"(?<![\w-])(?i:diagn[óo]stico|diagnosis|alergias?|allerg(?:y|ies)|medicaci[óo]n|medication|patolog[íi]a|grupo\s+sangu[íi]neo|blood\s+type)[\"']?\s*[:=]\s*[\"']?(?P<value>[^\n\"'{}<>|]{2,140})"), _trim_end),
+        _Detector("LICENSE_PLATE", re.compile(r"(?<![\w-])(?i:matr[íi]cula|patente|placa(?:\s+vehicular)?|license\s+plate)[\"']?\s*[:=#]?\s*[\"']?(?P<value>(?=[A-Z0-9 -]*\d)[A-Z0-9]{2,4}[\s-]?[A-Z0-9]{2,4}(?:[\s-]?[A-Z]{1,3})?)(?![A-Z0-9])")),
+        _Detector("GEO_COORD", re.compile(r"(?<![\w-])(?i:coordenadas|ubicaci[óo]n|gps|coordinates|lat/lng)[\"']?\s*[:=]\s*[\"']?(?P<value>-?(?:[1-8]?\d(?:\.\d{4,8})|90(?:\.0{4,8}))\s*,\s*-?(?:1[0-7]\d(?:\.\d{4,8})|[1-9]?\d(?:\.\d{4,8})|180(?:\.0{4,8})))")),
         _Detector("COMPANY", re.compile(rf"(?<![\w.@/])(?P<value>{_NAME_WORD}(?:[ ,&]+{_NAME_WORD}){{0,4}}\s+(?:{_LEGAL}))(?![\w])")),
         _Detector("COMPANY", re.compile(rf"(?<![\w-])(?:{_COMPANY_CUE})[\"']?\s*[:=]\s*[\"']?(?P<value>[^\n\"'{{}}<>|]{{2,120}})"), _trim_company),
         _Detector("ADDRESS", re.compile(rf"(?<![\w-])(?:{_STREET})\s+(?:(?i:de|del|la|las|los)\s+)?[{_UPPER}][^\n,;]{{2,70}}?\s+(?:n[º°]\.?\s*)?\d{{1,4}}(?:\s*[{_UPPER}][a-z]?\s*\d{{1,3}}\w?)?")),

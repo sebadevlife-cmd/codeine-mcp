@@ -17,7 +17,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="codeine-anonymize",
         description="Reversibly anonymize sensitive text read from stdin and write one JSON object to stdout.",
     )
-    parser.add_argument("mode", nargs="?", choices=("anonymize", "reveal", "detect"), default="anonymize")
+    parser.add_argument("mode", nargs="?", choices=("anonymize", "reveal", "detect", "types"), default="anonymize")
     parser.add_argument("--scope", default="", help="namespace of the tokens; reveal with the same scope")
     parser.add_argument("--types", default="", help="comma separated sensitive types to detect (default: all)")
     parser.add_argument("--term", action="append", default=[], metavar="TERM", help="sensitive name to tokenize; repeatable")
@@ -26,6 +26,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None, *, stdin: IO[str] | None = None, stdout: IO[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.mode == "types":
+        all_types = core.sensitive_types()
+        payload = {"count": len(all_types), "types": all_types}
+        line = json.dumps(payload, ensure_ascii=False) + "\n"
+        target = stdout or sys.stdout
+        if hasattr(target, "buffer"):
+            target.buffer.write(line.encode("utf-8"))
+            target.buffer.flush()
+        else:
+            target.write(line)
+        return 0
     source = (stdin or io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8")).read()
     types = [item.strip() for item in args.types.split(",") if item.strip()] or None
     try:

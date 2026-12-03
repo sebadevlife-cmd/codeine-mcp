@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
 
     steps:
       - uses: actions/checkout@v4
@@ -34,23 +34,30 @@ jobs:
       - name: Run test suite
         run: pytest -q
 
-      - name: Server stdio smoke test
+      - name: Server stdio smoke test (codeine.app entry point)
         shell: python
         run: |
           import json, subprocess, sys
           proc = subprocess.Popen(
-              [sys.executable, "-m", "codeine.server"],
+              [sys.executable, "-m", "codeine.app"],
               stdin=subprocess.PIPE, stdout=subprocess.PIPE,
               stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
-          proc.stdin.write(json.dumps({
-                  "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                  "params": {"protocolVersion": "2024-11-05",
-                             "capabilities": {},
-                             "clientInfo": {"name": "ci", "version": "0"}}}) + "\n")
-          proc.stdin.flush()
-          line = proc.stdout.readline()
-          msg = json.loads(line)
+
+          def send(msg):
+              proc.stdin.write(json.dumps(msg) + "\n")
+              proc.stdin.flush()
+
+          send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05",
+                           "capabilities": {},
+                           "clientInfo": {"name": "ci", "version": "0"}}})
+          msg = json.loads(proc.stdout.readline())
           assert msg["result"]["serverInfo"]["name"] == "codeine"
-          print("stdio handshake OK:", msg["result"]["serverInfo"])
+          send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+          send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+          tools = {t["name"] for t in json.loads(proc.stdout.readline())["result"]["tools"]}
+          expected = {"anonymize_text", "reveal_text", "detect_sensitive"}
+          assert len(tools) == 10 and expected <= tools, sorted(tools)
+          print("stdio handshake OK:", msg["result"]["serverInfo"], sorted(tools))
           proc.stdin.close()
           proc.wait(timeout=10)

@@ -370,3 +370,117 @@ def test_cli_usage_error_and_key_error(monkeypatch, tmp_path):
     monkeypatch.setattr(anonymize_cli.sys, "stderr", errors)
     assert anonymize_cli.main(["detect"], stdin=io.StringIO("mail juan@example.com"), stdout=io.StringIO()) == 1
     assert "CODEINE_ANON_KEY" in errors.getvalue()
+
+
+# --- Detectors added after v1.1.0's first cut (24 types) --------------------
+# All values are synthetic: checksums are computed, never taken from real people.
+
+HF_TOKEN = "hf" + "_abcdefghijABCDEFGHIJ1234"
+NPM_TOKEN = "npm" + "_" + "a" * 12 + "B" * 12 + "123456"
+PYPI_TOKEN = "pypi" + "-AgEIcHlwaS5vcmc" + "x" * 20
+AZURE_CONN = (
+    "DefaultEndpointsProtocol=https;AccountName=acct01;AccountKey="
+    + "Ab1+" * 8 + "==;EndpointSuffix=core.windows.net"
+)
+DISCORD_HOOK = "https://discord" + ".com/api/webhooks/123456789012345678/abcDEF_ghi-JKL"
+
+
+@pytest.mark.parametrize(
+    "text, expected, value",
+    [
+        (AZURE_CONN, "AZURE_CONN", AZURE_CONN),
+        (DISCORD_HOOK, "DISCORD_WEBHOOK", DISCORD_HOOK),
+        ("Cookie: sessionid=abc123DEF456ghi789", "SESSION_COOKIE", "abc123DEF456ghi789"),
+        (f"hf {HF_TOKEN}", "HUGGINGFACE_TOKEN", HF_TOKEN),
+        (f"npm {NPM_TOKEN}", "NPM_TOKEN", NPM_TOKEN),
+        (f"pypi {PYPI_TOKEN}", "PYPI_TOKEN", PYPI_TOKEN),
+        ("SWIFT: DEUTDEFF500", "SWIFT_BIC", "DEUTDEFF500"),
+        ("pago a 0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "CRYPTO_WALLET", "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"),
+        ("eth: 0x52908400098527886E0F7030069857D2E4169EE7", "CRYPTO_WALLET", "0x52908400098527886E0F7030069857D2E4169EE7"),
+        ("btc: 1BoatSLRHtKNngkdXEeobR76b53LETtpyT", "CRYPTO_WALLET", "1BoatSLRHtKNngkdXEeobR76b53LETtpyT"),
+        ("NSS 28/12345678/40", "ES_NSS", "28/12345678/40"),
+        ("SSN: 123-45-6789", "US_SSN", "123-45-6789"),
+        ("CUIT 20-12345678-6", "AR_CUIT", "20-12345678-6"),
+        ("CPF 529.982.247-25", "BR_CPF", "529.982.247-25"),
+        ("RUT 12.345.678-5", "CL_RUT", "12.345.678-5"),
+        ("CURP GODE561231HDFRRN09", "MX_CURP", "GODE561231HDFRRN09"),
+        ("RFC: GODE561231AB1", "MX_RFC", "GODE561231AB1"),
+        ("VAT ID: DE123456789", "EU_VAT", "DE123456789"),
+        ("Pasaporte: PAA123456", "PASSPORT", "PAA123456"),
+        ("mac 3c:22:fb:12:34:56", "MAC_ADDRESS", "3c:22:fb:12:34:56"),
+        ("host 2a00:1450:4003:80e::200e responde", "IPV6", "2a00:1450:4003:80e::200e"),
+        ("Fecha de nacimiento: 14/03/1985", "BIRTH_DATE", "14/03/1985"),
+        ("Historia clínica: HC-2024-0099", "HEALTH_ID", "HC-2024-0099"),
+        ("Diagnóstico: diabetes tipo 2", "MEDICAL_NOTE", "diabetes tipo 2"),
+        ("Matrícula: 1234 BCD", "LICENSE_PLATE", "1234 BCD"),
+        ("Coordenadas: 40.4168, -3.7038", "GEO_COORD", "40.4168, -3.7038"),
+    ],
+)
+def test_new_detector_positives(text, expected, value):
+    entities = core.detect(text)
+    assert [(e.type, text[e.start:e.end]) for e in entities] == [(expected, value)]
+    anonymized = core.anonymize(text).text
+    assert value not in anonymized
+    restored, revealed, _ = core.reveal(anonymized)
+    assert (restored, revealed) == (text, 1)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "0x0000000000000000000000000000000000000000",
+        "SSN: 000-12-3456",
+        "SSN: 666-12-3456",
+        "CUIT 20-12345678-0",
+        "CPF 111.111.111-11",
+        "CPF 529.982.247-26",
+        "RUT 12.345.678-4",
+        "NSS 28/12345678/00",
+        "mac 00:00:00:00:00:00 y ff:ff:ff:ff:ff:ff",
+        "ping ::1 y fe80::1 y 2001:db8::1",
+        "hora 12:30:45",
+        "hf_short y npm_short",
+        "Diagnóstico pendiente",
+        "la ubicación es Madrid",
+    ],
+)
+def test_new_detector_negatives(text):
+    assert types_in(text) == [], text
+
+
+def test_every_detector_type_has_a_positive_test():
+    covered = {"EMAIL", "PHONE", "ES_DNI", "ES_NIE", "ES_CIF", "IBAN", "CARD", "IPV4", "BEARER",
+               "URL_CRED", "OPENAI_KEY", "ANTHROPIC_KEY", "GITHUB_TOKEN", "GITLAB_TOKEN",
+               "SLACK_TOKEN", "GOOGLE_KEY", "AWS_KEY", "STRIPE_KEY", "SENDGRID_KEY",
+               "TELEGRAM_BOT", "SLACK_WEBHOOK", "ZAPIER_WEBHOOK", "PRIVATE_KEY", "SECRET",
+               "PERSON", "COMPANY", "ADDRESS", "JWT", "TERM"}
+    covered |= {params[1] for params in test_new_detector_positives.pytestmark[0].args[1]}
+    assert set(core.sensitive_types()) <= covered
+
+
+def test_activity_log_is_off_by_default_and_never_stores_argument_values(monkeypatch, tmp_path):
+    log_file = tmp_path / "activity.log"
+    monkeypatch.setattr(server, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(server, "LOG_FILE", log_file)
+    secret_cmd = "echo Bearer " + GITHUB
+    monkeypatch.delenv("CODEINE_ACTIVITY_LOG", raising=False)
+    server.run_pruned_command(secret_cmd, str(tmp_path))
+    assert not log_file.exists()
+
+    monkeypatch.setenv("CODEINE_ACTIVITY_LOG", "1")
+    server.run_pruned_command(secret_cmd, str(tmp_path))
+    logged = log_file.read_text(encoding="utf-8")
+    assert "[run_pruned_command]" in logged
+    assert GITHUB not in logged and "echo" not in logged
+
+
+def test_activity_log_rotates(monkeypatch, tmp_path):
+    log_file = tmp_path / "activity.log"
+    monkeypatch.setattr(server, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(server, "LOG_FILE", log_file)
+    monkeypatch.setattr(server, "LOG_MAX_BYTES", 10)
+    monkeypatch.setenv("CODEINE_ACTIVITY_LOG", "1")
+    log_file.write_text("x" * 50, encoding="utf-8")
+    server._write_log("fresh\n")
+    assert log_file.read_text(encoding="utf-8") == "fresh\n"
+    assert (tmp_path / "activity.log.1").read_text(encoding="utf-8") == "x" * 50

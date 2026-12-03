@@ -167,11 +167,12 @@ def _docstring_for(node, body_node, source: bytes, lang: str) -> str:
         if not body_node.named_child_count:
             return ""
         stmt = body_node.named_child(0)
-        # Newer tree-sitter-python exposes the docstring directly as `string`;
-        # older versions wrap it in `expression_statement`.
+        # Grammar versions differ: older ones wrap the literal in
+        # `expression_statement`; tree-sitter-language-pack >= 1.27 emits a
+        # dedicated `docstring` node (possibly wrapped as well).
         if stmt.type == "expression_statement" and stmt.named_child_count:
             stmt = stmt.named_child(0)
-        if stmt is not None and stmt.type == "string":
+        if stmt is not None and stmt.type in ("string", "docstring"):
             return _collapse(_node_text(stmt, source), 160)
     if lang in ("typescript", "tsx", "javascript"):
         # Comments are grammar "extras" and exported declarations are wrapped

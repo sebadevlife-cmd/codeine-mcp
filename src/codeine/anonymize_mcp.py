@@ -9,8 +9,9 @@ from mcp.server.fastmcp import FastMCP
 from . import anonymize as core
 
 ANONYMIZE_INSTRUCTIONS = """\
-ANONIMIZACIÓN REVERSIBLE (usar SIEMPRE que sea necesario): antes de enviar, registrar o pegar
-datos sensibles (datos personales, credenciales, tokens, empresas o clientes) a un modelo externo,
+ANONIMIZACIÓN REVERSIBLE / PSEUDONIMIZACIÓN (usar SIEMPRE que sea necesario): antes de enviar,
+registrar o pegar datos sensibles (identidades, documentos fiscales, salud, finanzas/IBAN/tarjetas,
+credenciales, tokens, cookies, IPs/MAC, ubicaciones, empresas o clientes) a un modelo externo,
 log, ticket, issue, commit o a un tercero, llama a `anonymize_text`; devuelve tokens opacos
 reversibles. Restaura los originales con `reveal_text` únicamente en el destino final de confianza.
 Usa `detect_sensitive` para auditar un texto sin exponer los valores. Nunca escribas secretos en
