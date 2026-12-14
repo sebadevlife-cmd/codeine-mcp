@@ -231,7 +231,9 @@ def _calls_for(node, source: bytes, lang: str) -> list[str]:
                         calls.append(name)
         stack.extend(cur.named_children)
     calls.reverse()  # approximate source order (stack pops in reverse)
-    return calls[:32]
+    # Keep a generous bound for very large functions: truncating at 32 hid
+    # late call sites from impact_graph and invalidated caller benchmarks.
+    return calls[:256]
 
 
 # --------------------------------------------------------------------------
