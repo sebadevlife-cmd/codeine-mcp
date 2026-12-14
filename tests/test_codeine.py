@@ -307,6 +307,44 @@ class TestCrossOS:
         assert "[PATCHED]" in result
         assert "patched ✅" in (workspace / "uni.py").read_text(encoding="utf-8")
 
+    def test_patch_preserves_crlf_line_endings(self, workspace):
+        from codeine import server as srv
+        path = workspace / "crlf.py"
+        path.write_bytes(b"def a():\r\n    return 1\r\n\r\ndef b():\r\n    return 2\r\n")
+        out = srv.surgical_patch("crlf.py", "a", "def a():\n    return 10\n",
+                                 workspace_root=str(workspace))
+        assert "[PATCHED]" in out
+        assert path.read_bytes() == (
+            b"def a():\r\n    return 10\r\n\r\ndef b():\r\n    return 2\r\n")
+
+    def test_patch_preserves_mixed_endings(self, workspace):
+        from codeine import server as srv
+        path = workspace / "mixed.py"
+        path.write_bytes(b"def a():\r\n    return 1\r\n\ndef b():\n    return 2\n")
+        out = srv.surgical_patch("mixed.py", "b", "def b():\n    return 3",
+                                 workspace_root=str(workspace))
+        assert "[PATCHED]" in out
+        assert path.read_bytes() == b"def a():\r\n    return 1\r\n\ndef b():\n    return 3\n"
+
+    def test_patch_keeps_missing_final_newline(self, workspace):
+        from codeine import server as srv
+        path = workspace / "nofinal.py"
+        path.write_bytes(b"def a():\n    return 1\n\ndef b():\n    return 2")
+        out = srv.surgical_patch("nofinal.py", "b", "def b():\n    return 3",
+                                 workspace_root=str(workspace))
+        assert "[PATCHED]" in out
+        assert path.read_bytes() == b"def a():\n    return 1\n\ndef b():\n    return 3"
+
+    def test_patch_rejects_non_utf8_without_modification(self, workspace):
+        from codeine import server as srv
+        path = workspace / "latin.py"
+        original = "def a():\n    return 'año'\n\ndef b():\n    return 2\n".encode("latin-1")
+        path.write_bytes(original)
+        out = srv.surgical_patch("latin.py", "b", "def b():\n    return 3",
+                                 workspace_root=str(workspace))
+        assert "[REJECTED" in out and "UTF-8" in out
+        assert path.read_bytes() == original
+
     def test_workspace_escape_rejected(self, workspace):
         """Paths trying to leave the workspace root are refused."""
         from codeine import server as srv
