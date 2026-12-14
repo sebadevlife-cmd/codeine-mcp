@@ -205,6 +205,23 @@ def _definitions(root: Path, symbol_name: str, file_path: str | None) -> list[di
         want = Path(file_path).as_posix().removeprefix("./")
         defs = [d for d in defs
                 if d["file_path"] == want or d["file_path"].endswith(f"/{want}")]
+    if "." in symbol_name and defs:
+        # The SQLite index stores bare names. Resolve the requested container
+        # through Tree-sitter rather than accidentally reading A.method when
+        # the caller explicitly asked for B.method.
+        targets = {}
+        qualified = []
+        for definition in defs:
+            rel = definition["file_path"]
+            if rel not in targets:
+                path = root / rel
+                lang = parser.lang_for_path(path)
+                targets[rel] = (_find_symbol_node(_read_text(path), lang, symbol_name)
+                                if lang else None)
+            node = targets[rel]
+            if node is not None and definition["start_line"] == node.start_point[0] + 1:
+                qualified.append(definition)
+        defs = qualified
     return defs
 
 
