@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "codeine-mcp"
-version = "1.1.0"
+version = "1.2.0"
 description = "Codeine - Universal MCP server for LLM context offloading plus reversible anonymization: AST skeletons, BM25 symbol search, surgical patches, smart log pruning, distilled external schemas, and opaque key-reversible tokens for personal data, credentials, tokens and companies."
 readme = "README.md"
 requires-python = ">=3.11"

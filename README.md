@@ -1,7 +1,7 @@
 # 🧬 Codeine — Universal MCP Server for LLM Context Offloading + Reversible Anonymization
 
 [![CI](https://github.com/sebadevlife-cmd/codeine-mcp/actions/workflows/ci.yml/badge.svg)](../../actions)
-[![Tests](https://img.shields.io/badge/tests-149%2F149-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-180%2F180-brightgreen)]()
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)]()
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-green)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)]()
@@ -19,13 +19,16 @@ they reach a model, a log or a ticket, and restored exactly afterwards.
 
 | Instead of… | Codeine gives you |
 |---|---|
+| `ls` + opening files to get your bearings | `repo_map` → ranked files + top-level symbols within a token budget |
 | `Read` a 600-line file | `get_file_skeleton` → signatures + `[body: lines X-Y]` markers |
-| Grepping around blindly | `search_symbols` → BM25 over name/signature/docstring |
-| Reading whole files to find one function | `read_symbol` → only `L10-L45`, line-numbered |
-| Refactoring on faith | `impact_graph` → callees + callers in ≤20 lines |
-| `Edit` + pray | `surgical_patch` → Tree-sitter-validated, rejects bad syntax **before** writing |
-| Pasting raw build logs | `run_pruned_command` → head + error lines + tail, omission markers |
+| Grepping around blindly | `search_symbols` → BM25 over name/signature/docstring; `search_text` → grouped, capped grep for strings/config |
+| Reading whole files to find one function | `read_symbol` → only `L10-L45`, line-numbered, several per call |
+| 3–5 calls to read a function, its helpers and its callers | `symbol_context` → source + callee signatures + callers with the exact call lines, in one call |
+| Refactoring on faith | `impact_graph` → callees + confidence-tagged callers in ≤20 lines |
+| `Edit` + pray | `surgical_patch` → replace / insert / delete a symbol, Tree-sitter-validated **before** writing, stale-edit guard, optional post-check |
+| Pasting raw build logs | `run_pruned_command` → ANSI and third-party frames stripped, repeats folded, errors + context kept |
 | Dumping huge API JSONs | `inspect_external_schema` → distilled schemas from `.env`-detected services |
+| Guessing whether it helps | `codeine_stats` → tokens returned vs. what the plain workflow would have read, per tool |
 
 ## Reversible anonymization (v1.1)
 
@@ -149,9 +152,10 @@ instructions, so the agent is told when to use it.
 
 ## Golden rule (put in CLAUDE.md or your agent's system prompt)
 
-> **STRICT CONTEXT RULE:** Never Read/cat whole code files. ALWAYS use
-> codeine's `search_symbols` or `get_file_skeleton` first, then
-> `read_symbol` / `surgical_patch` for surgical interaction.
+> **STRICT CONTEXT RULE:** Never Read/cat whole code files. Orient with
+> codeine's `repo_map`, locate with `search_symbols` / `search_text`, read
+> with `symbol_context` / `read_symbol` / `read_lines`, edit with
+> `surgical_patch`, and run tests/builds with `run_pruned_command`.
 
 > **REVERSIBLE ANONYMIZATION RULE:** Before sending, logging or pasting
 > sensitive data (personal data, credentials, tokens, companies) into an LLM,
@@ -162,29 +166,59 @@ instructions, so the agent is told when to use it.
 Variant in Spanish, for Spanish-prompted agents:
 
 > **REGLA DE CONTEXTO ESTRICTA:** Está prohibido usar Read o cat sobre
-> archivos completos de código. Usa SIEMPRE `search_symbols` o
-> `get_file_skeleton` de codeine primero, y `read_symbol` o `surgical_patch`
-> para interactuar quirúrgicamente con el código.
+> archivos completos de código. Oriéntate con `repo_map` de codeine, localiza
+> con `search_symbols` / `search_text`, lee con `symbol_context` /
+> `read_symbol` / `read_lines`, edita con `surgical_patch` y ejecuta tests o
+> builds con `run_pruned_command`.
 
 > **REGLA DE ANONIMIZACIÓN REVERSIBLE:** Antes de enviar, registrar o pegar
 > datos sensibles (personales, credenciales, tokens, empresas) a un LLM, log,
 > ticket, issue o commit, pásalos por `anonymize_text`. Usa `reveal_text`
 > solo en el destino final de confianza. Nunca escribas secretos en claro.
 
-## The 10 tools
+## The 15 tools
 
 | Tool | What it does |
 |---|---|
+| `repo_map(workspace_root, budget_tokens=1500, path_prefix?)` | Files + top-level symbols with line numbers, ranked by call sites (`·N`), cut to a token budget. Classes list their members inline |
 | `get_file_skeleton(file_path, workspace_root)` | Structural skeleton: imports/globals/signatures kept, bodies collapsed to `# ... [body: lines X-Y]` |
-| `read_symbol(symbol_name, file_path?, workspace_root)` | Only the symbol's `start_line..end_line`, `L<n>:` prefixed |
 | `search_symbols(query, limit, workspace_root)` | BM25 (FTS5, porter) over symbols → `[file:L10-L45] (kind) signature — doc` |
-| `impact_graph(symbol_name, workspace_root)` | Defined-at / callees / callers, ≤20 lines |
-| `surgical_patch(file_path, symbol_name, new_code, workspace_root)` | Replaces one symbol block; **validates syntax first, refuses to write on error**; re-indexes on success. Accepts `func` or `Class.method` |
-| `run_pruned_command(command, workspace_root, timeout)` | Shell with smart pruning: success → last 25 lines; failure → head 10 + error patterns + tail 25 |
+| `search_text(pattern, workspace_root, glob?, regex?, ignore_case?, max_hits=40)` | Grep for strings, config keys, messages in **any** text file; hits grouped by file (8 per file), ignored dirs skipped |
+| `read_symbol(symbol_name, file_path?, workspace_root)` | Only the symbol's `start_line..end_line`, `L<n>:` prefixed, with a `#hash` for stale-edit checks. Several at once: `"a, B.c, d"` |
+| `read_lines(file_path, start, end, workspace_root)` | A line range of any text file (max 300 lines) |
+| `symbol_context(symbol_name, file_path?, workspace_root, max_lines=120)` | Source + signatures of what it calls + callers with their exact call lines — one call instead of 3–5 |
+| `impact_graph(symbol_name, workspace_root, file_path?)` | Defined-at / callees / callers in ≤20 lines; callers tagged `[likely]` / `[maybe]` when only a name match supports them |
+| `surgical_patch(file_path, symbol_name, new_code, workspace_root, position="replace", expected_hash?, check_command?)` | Replace a symbol, insert before/after it (above its decorators), delete it (empty `new_code`) or append to the file (`symbol_name=""`, `position="after"`). **Validates syntax first, refuses to write on error**; `expected_hash` rejects edits to code that changed since it was read; `check_command` (lint/typecheck/tests) runs after writing and its pruned output is appended |
+| `run_pruned_command(command, workspace_root, timeout, tail=15)` | Shell with cleaning + pruning (below) |
 | `inspect_external_schema(service, target, workspace_root)` | `.env`-aware distilled schemas (below) |
+| `codeine_stats()` | Session savings per tool: tokens returned vs. the plain-workflow baseline |
 | `anonymize_text(text, scope?, types?, extra_terms?)` | Reversibly replaces sensitive data with opaque tokens → JSON `{text, count, entities[{type, token, start, end}], key_fingerprint}` |
 | `reveal_text(text, scope?)` | Restores the originals behind every token that verifies → JSON `{text, revealed, unrevealed, key_fingerprint}` |
 | `detect_sensitive(text, types?, extra_terms?)` | Lists what is sensitive without exposing the values → JSON `{count, entities[{type, token, start, end}]}` |
+
+### Log cleaning and pruning (`run_pruned_command`)
+
+1. **Clean**: ANSI colour/cursor codes removed; carriage-return progress bars
+   keep their final state; stack frames inside `node_modules`,
+   `site-packages`, `node:internal`, `<frozen …>`, the Rust/Go runtimes … fold
+   into `[... N external frame(s) hidden ...]`; identical consecutive lines
+   fold into `line  [x N]`; lines over 400 chars are cut.
+2. **Prune**: success → summary lines found earlier (`N passed`, `Tests:`,
+   `test result:`, `Done in` …) + the last `tail` lines; failure → first 10
+   lines + every error line with one line of context (Python, pytest, jest,
+   tsc, eslint, rustc, go, gcc/mypy patterns) + last 25 lines.
+3. The header reports `N raw lines -> M shown`.
+
+### Measuring savings
+
+`codeine_stats` keeps per-session counters (always on, in memory, sizes
+only). The baseline is what the plain workflow would have pulled into
+context: the whole file for `get_file_skeleton` / `read_symbol` /
+`symbol_context`, plain `grep -rn` output for `search_text`, the raw
+transcript for `run_pruned_command`. Tools with no honest baseline
+(`repo_map`, `read_lines`, `impact_graph`) count as zero savings. Set
+`CODEINE_ACTIVITY_LOG=1` to also append one metadata line per call to
+`~/.codeine/activity.log` (argument values are never written).
 
 ### Supported languages
 
@@ -207,17 +241,19 @@ Adapters stay disabled (and out of the prompt) until their keys exist in
 
 ```
 codeine-mcp (stdio)
- ├─ parser.py     tree-sitter AST: symbols, signatures, calls, skeletons,
- │                syntax validation (ERROR/MISSING descent)
+ ├─ parser.py     tree-sitter AST: symbols, signatures, calls, imports,
+ │                skeletons, syntax validation (ERROR/MISSING descent)
  ├─ indexer.py    <root>/.codeine/index.db — SQLite + FTS5 (porter unicode61)
- │                incremental: mtime + sha256, only re-parses changed files
- ├─ runner.py     subprocess + heuristic log pruning
+ │                + imports table; incremental: mtime + sha256, only
+ │                re-parses changed files; callers with confidence levels
+ ├─ runner.py     subprocess + log cleaning (ANSI, frames, repeats) + pruning
  ├─ connectors.py .env parsing + distilled external inspectors
- ├─ server.py     FastMCP tool surface (7 context-offloading tools, compact text responses)
+ ├─ server.py     FastMCP tool surface (12 context-offloading tools, compact text
+ │                responses, terse descriptions, per-session token accounting)
  ├─ anonymize.py  reversible tokens + checksum-validated detectors (stdlib HMAC/HKDF only)
  ├─ anonymize_mcp.py  anonymize_text / reveal_text / detect_sensitive + the usage rule
  ├─ anonymize_cli.py  `codeine-anonymize` (stdin → one JSON object on stdout)
- └─ app.py        `codeine-mcp` entry point: server.py + anonymization layer (10 tools)
+ └─ app.py        `codeine-mcp` entry point: server.py + anonymization layer (15 tools)
 ```
 
 The index self-hides: `.codeine/.gitignore` (containing `*`) is created
@@ -229,7 +265,7 @@ build vendor .next …`) are skipped.
 ```bash
 git clone <repo> && cd codeine-mcp
 pip install -e '.[dev,postgres]'
-pytest            # 149 tests: skeletons, BM25, impact, patch rejection,
+pytest            # 180 tests: skeletons, BM25, impact, patch rejection,
                    # pruning, connectors, cross-OS guarantees, reversible
                    # anonymization (round trip, scopes, detectors, CLI) — all offline
 ```

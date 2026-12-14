@@ -104,6 +104,20 @@ _CONTAINER_TYPES: dict[str, set[str]] = {
     "css": set(),
 }
 
+# Top-level statements that bring names from other modules into a file.
+_IMPORT_TYPES: dict[str, set[str]] = {
+    "python": {"import_statement", "import_from_statement"},
+    "typescript": {"import_statement"},
+    "tsx": {"import_statement"},
+    "javascript": {"import_statement"},
+    "php": {"namespace_use_declaration", "include_expression",
+            "require_once_expression", "require_expression"},
+    "rust": {"use_declaration"},
+    "go": {"import_spec"},
+    "html": set(),
+    "css": set(),
+}
+
 _COMMENT_PREFIX: dict[str, str] = {
     "python": "#", "typescript": "//", "tsx": "//", "javascript": "//",
     "php": "//", "rust": "//", "go": "//", "html": "<!--", "css": "/*",
@@ -271,6 +285,42 @@ def extract_symbols(source: str, lang: str) -> list[Symbol]:
 
     walk(tree.root_node, "")
     return symbols
+
+
+def extract_imports(source: str, lang: str) -> list[str]:
+    """Import statements of *source*, each collapsed onto one line.
+
+    Used to tell whether a caller file can actually reach a definition
+    (``from .indexer import ensure_index``, ``import {x} from "./svc"``).
+    """
+    wanted = _IMPORT_TYPES.get(lang, set())
+    if not wanted:
+        return []
+    data = source.encode("utf-8")
+    tree = get_cached_parser(lang).parse(data)
+    out: list[str] = []
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        if node.type in wanted:
+            text = _collapse(_node_text(node, data), 240)
+            if text not in out:
+                out.append(text)
+            continue
+        if node.type in ("function_definition", "class_definition",
+                         "function_declaration", "class_declaration",
+                         "function_item", "method_declaration"):
+            continue  # imports live at module level in practice
+        stack.extend(reversed(node.named_children))
+    # JS/TS CommonJS: const x = require("./y")
+    if lang in ("javascript", "typescript", "tsx"):
+        import re as _re
+        for m in _re.finditer(r"^.*\brequire\(\s*['\"][^'\"]+['\"]\s*\).*$",
+                              source, _re.M):
+            text = _collapse(m.group(0), 240)
+            if text not in out:
+                out.append(text)
+    return out[:200]
 
 
 def _signature_for(src_lines: list[str], node, body) -> str:
