@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import collections
 import datetime
+import difflib
 import fnmatch
 import functools
 import hashlib
@@ -725,7 +726,12 @@ def surgical_patch(file_path: str, symbol_name: str, new_code: str,
         if position not in ("replace", "before", "after"):
             return "[ERROR] position must be replace, before or after"
 
-        source = _read_text(abs_file) if abs_file.exists() else ""
+        original_bytes = abs_file.read_bytes() if abs_file.exists() else b""
+        try:
+            source = original_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            return ("[REJECTED - no changes written] file is not valid UTF-8 "
+                    f"(byte {exc.start}): convert it to UTF-8 first.")
         _note_baseline(len(source))
         src_lines = source.splitlines()
         if "<REDACTED_" in new_code and (position != "replace" or not symbol_name):
@@ -772,7 +778,27 @@ def surgical_patch(file_path: str, symbol_name: str, new_code: str,
                 patched_lines = src_lines[:o_e + 1] + [""] + new_lines + src_lines[o_e + 1:]
                 where, action = o_e + 3, "inserted after"
 
-        patched = "\n".join(patched_lines) + ("\n" if source.endswith("\n") or not source else "")
+        # Preserve untouched lines byte-for-byte, including mixed CRLF/LF.
+        # Only inserted/replaced lines adopt the file's prevailing terminator.
+        originals = source.splitlines(keepends=True)
+        default_newline = ("\r\n" if source.count("\r\n") * 2 > source.count("\n")
+                           else "\n")
+        pieces = []
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+                a=src_lines, b=patched_lines, autojunk=False).get_opcodes():
+            if tag == "equal":
+                pieces.extend(originals[i1:i2])
+            else:
+                pieces.extend(line + default_newline for line in patched_lines[j1:j2])
+        for idx in range(len(pieces) - 1):
+            if not pieces[idx].endswith(("\r", "\n")):
+                pieces[idx] += default_newline
+        if pieces:
+            if source and not source.endswith(("\r", "\n")):
+                pieces[-1] = pieces[-1].rstrip("\r\n")
+            elif not pieces[-1].endswith(("\r", "\n")):
+                pieces[-1] += default_newline
+        patched = "".join(pieces)
         ok, err = parser.validate_syntax(patched, lang)
         if not ok:
             return f"[REJECTED - no changes written] Tree-sitter says:\n  {err}"
@@ -785,8 +811,8 @@ def surgical_patch(file_path: str, symbol_name: str, new_code: str,
             if not acknowledge_risk:
                 return risk
 
-        # Forced UTF-8, newline="" keeps the original line endings untouched.
-        abs_file.write_text(patched, encoding="utf-8", newline="")
+        # Binary write avoids universal-newline conversions on Windows.
+        abs_file.write_bytes(patched.encode("utf-8"))
         rel = _rel(root, abs_file)
         indexer.reindex_file(indexer.connect(root), root, rel)
         new_hash = block_hash(new_lines) if new_lines else ""
