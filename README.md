@@ -1,7 +1,7 @@
 # 🧬 Codeine — Universal MCP Server for LLM Context Offloading + Reversible Anonymization
 
 [![CI](https://github.com/sebadevlife-cmd/codeine-mcp/actions/workflows/ci.yml/badge.svg)](../../actions)
-[![Tests](https://img.shields.io/badge/tests-218%2F218-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-238%2F238-brightgreen)]()
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)]()
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-green)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)]()
@@ -72,6 +72,9 @@ Cue-based detectors (`PERSON`, `ADDRESS`, cue form of `COMPANY`) are
 heuristics: they need an explicit cue (`Nombre:`, `Dirección:`, `Sr.`) to fire
 and favor precision over recall. Pass `types=[…]` to narrow detection and
 `extra_terms=[…]` for names only you know are sensitive.
+Names in unconstrained prose (for example, 'hablé con Raúl López') may
+remain visible. Use explicit cues or `extra_terms` and do not treat the
+regex detector as a complete pre-LLM privacy boundary.
 
 The same engine is available without an MCP client:
 
@@ -341,14 +344,32 @@ build vendor .next …`) are skipped.
 ```bash
 git clone <repo> && cd codeine-mcp
 pip install -e '.[dev,postgres]'
-pytest            # 218 tests: skeletons, BM25, impact, patch rejection,
+pytest            # 238 tests: skeletons, BM25, impact, patch rejection,
                    # pruning, connectors, cross-OS guarantees, reversible
                    # anonymization (round trip, scopes, detectors, CLI) — all offline
 ```
 
-CI runs the full suite on an **ubuntu / macos / windows × Python 3.11/3.12/3.13
-matrix**, plus a live stdio handshake against the server — proving the
-zero-compilation, cross-platform claim on every push.
+CI runs the full suite on an **ubuntu / macos / windows × Python 3.11/3.12/3.13/3.14
+matrix**, plus a live stdio handshake against the server. An Ubuntu 3.12
+job also publishes offline benchmark JSON as a downloadable Actions artifact.
+
+### Reproducible offline microbenchmark
+
+```bash
+python scripts/benchmark_codeine.py --output benchmarks/codeine-metrics.json
+```
+
+On GitHub Actions Ubuntu/Python 3.12 (2026-12-14), a synthetic 80-file,
+1,040-symbol workspace indexed in 161 ms cold and 4.14 ms warm (median).
+The complete MCP schemas cost 2,146 o200k_base tokens for 18 tools versus
+1,887 for the legacy 15, an incremental **259 tokens**. Relative to
+reading the corresponding raw source/log reference, `repo_map` returned
+1,847 instead of 28,880 tokens (93.6% smaller), `read_symbol` returned
+48 instead of 361 (86.7% smaller), and log pruning returned 142 instead
+of 7,209 (98% smaller). Those are **synthetic microbenchmark proxies**,
+not controlled agent runs or measured end-to-end savings, costs or KV-cache
+hits. Live CTI-provider access and Windows client installation require
+separate verification.
 
 ## License
 
