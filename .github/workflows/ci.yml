@@ -61,3 +61,14 @@ jobs:
           print("stdio handshake OK:", msg["result"]["serverInfo"], sorted(tools))
           proc.stdin.close()
           proc.wait(timeout=10)
+
+      - name: Offline schema and token-cost benchmarks
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: python scripts/benchmark_codeine.py --output benchmarks/codeine-metrics.json
+
+      - name: Upload benchmark metrics
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeine-benchmark
+          path: benchmarks/codeine-metrics.json
