@@ -6,6 +6,8 @@ This is NOT an end-to-end agent benchmark. All inputs are synthetic.
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
+import shutil
 import asyncio
 import json
 import os
@@ -150,6 +152,34 @@ def run():
                 runner.clean_lines(raw_log), tail_n=15)),
             raw_log,
         ))
+        try:
+            import click
+        except ImportError:
+            report["click_fixture"] = {"status": "not installed"}
+        else:
+            # Real library fixture, without writing indexes into site-packages.
+            click_src = Path(click.__file__).resolve().parent
+            copied = root / "click_fixture"
+            shutil.copytree(
+                click_src, copied,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
+            start = time.perf_counter()
+            indexed_click = indexer.ensure_index(copied)
+            indexed_ms = round((time.perf_counter() - start) * 1000, 3)
+            qualified = server.read_symbol(
+                "Group.invoke", "core.py", str(copied))
+            if "Symbol 'Group.invoke' not found" in qualified or "[ERROR]" in qualified:
+                raise AssertionError("Group.invoke not resolved on real click code")
+            report["click_fixture"] = {
+                "status": "ok",
+                "click_version": importlib.metadata.version("click"),
+                "indexed_symbols": indexed_click["symbols"],
+                "cold_index_ms": indexed_ms,
+                "candidate_invoke_callers": len(indexer.find_callers(copied, "invoke")),
+                "qualified_read_tokens": tokens(qualified),
+                "note": "caller candidates, not verified ground truth of Claude's prior click run",
+            }
     return report
 
 
