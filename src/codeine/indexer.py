@@ -12,6 +12,7 @@ Database layout:
             calls_raw TEXT)
     symbols_fts USING fts5(name, signature, docstring, file_path,
                            tokenize='porter unicode61')
+    imports(file_path TEXT, text TEXT)   -- one row per import statement
 
 Indexing is incremental: only files whose mtime AND sha256 changed are
 re-parsed with Tree-sitter. Paths are stored POSIX-style so indexes are
@@ -24,7 +25,9 @@ import json
 import sqlite3
 from pathlib import Path
 
-from .parser import extract_symbols, lang_for_path
+import re
+
+from .parser import extract_imports, extract_symbols, lang_for_path
 
 IGNORED_DIRS = {
     ".git", "node_modules", "venv", ".venv", "__pycache__", "dist",
@@ -32,6 +35,8 @@ IGNORED_DIRS = {
     ".idea", ".vscode", "target", "bin", "obj",
 }
 MAX_FILE_BYTES = 2_000_000
+# Bump when the stored data changes shape: older indexes are rebuilt.
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS files(
@@ -56,6 +61,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
     name, signature, docstring, file_path,
     tokenize='porter unicode61'
 );
+CREATE TABLE IF NOT EXISTS imports(
+    file_path TEXT NOT NULL,
+    text      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_imports_file ON imports(file_path);
 """
 
 
@@ -76,6 +86,13 @@ def connect(root: str | Path) -> sqlite3.Connection:
     conn = sqlite3.connect(codeine_dir / "index.db")
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(_SCHEMA)
+    (version,) = conn.execute("PRAGMA user_version").fetchone()
+    if version < SCHEMA_VERSION:
+        # Forget file fingerprints so every file is re-parsed with the
+        # current extractor (fills tables added in newer versions).
+        conn.execute("DELETE FROM files")
+        conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        conn.commit()
     return conn
 
 
@@ -142,8 +159,17 @@ def reindex_file(conn: sqlite3.Connection, root: str | Path,
                          [(i,) for i in old_ids])
         conn.execute("DELETE FROM symbols WHERE file_path=?", (rel_posix,))
 
+    text = data.decode("utf-8", errors="replace")
+    conn.execute("DELETE FROM imports WHERE file_path=?", (rel_posix,))
+    try:
+        imports = extract_imports(text, lang)
+    except Exception:  # noqa: BLE001 - imports are best-effort metadata
+        imports = []
+    conn.executemany("INSERT INTO imports(file_path, text) VALUES(?,?)",
+                     [(rel_posix, imp) for imp in imports])
+
     count = 0
-    for sym in extract_symbols(data.decode("utf-8", errors="replace"), lang):
+    for sym in extract_symbols(text, lang):
         cur = conn.execute(
             "INSERT INTO symbols(file_path, name, kind, signature, docstring,"
             " start_line, end_line, calls_raw) VALUES(?,?,?,?,?,?,?,?)",
@@ -208,6 +234,7 @@ def ensure_index(root: str | Path) -> dict:
             conn.executemany("DELETE FROM symbols_fts WHERE rowid=?",
                              [(i,) for i in ids])
             conn.execute("DELETE FROM symbols WHERE file_path=?", (rel_posix,))
+            conn.execute("DELETE FROM imports WHERE file_path=?", (rel_posix,))
             conn.execute("DELETE FROM files WHERE path=?", (rel_posix,))
             removed += 1
         if removed:
@@ -261,11 +288,29 @@ def find_definitions(root: str | Path, symbol_name: str) -> list[dict]:
         conn.close()
 
 
+_CALL_SEP = re.compile(r"(\.|->|::|\?\.)")
+_SELF_PREFIXES = {"self", "this", "cls", "$this", "Self", "static", "parent", "super()"}
+
+
+def _call_target(call: str) -> tuple[str, str]:
+    """Split a raw call text into (receiver, bare name): ``a.b.c`` -> (``a.b``, ``c``)."""
+    parts = _CALL_SEP.split(call)
+    name = parts[-1].strip()
+    receiver = "".join(parts[:-2]).strip() if len(parts) >= 3 else ""
+    return receiver, name
+
+
 def find_callers(root: str | Path, symbol_name: str) -> list[dict]:
-    """Symbols whose parsed call list contains *symbol_name* exactly."""
+    """Symbols that call *symbol_name*, directly or through a receiver.
+
+    Each row carries ``via``: ``direct`` for ``name(...)`` and ``attr`` for
+    ``obj.name(...)`` / ``$x->name()`` / ``Type::name()``, plus ``call`` with
+    the raw call text so callers can judge the receiver.
+    """
+    bare = symbol_name.split(".")[-1]
     conn = connect(root)
     try:
-        like = f'%"{symbol_name}"%'
+        like = f'%{bare}"%'
         rows = conn.execute(
             "SELECT file_path, name, kind, start_line, end_line, calls_raw"
             " FROM symbols WHERE calls_raw LIKE ?"
@@ -278,9 +323,74 @@ def find_callers(root: str | Path, symbol_name: str) -> list[dict]:
                 calls = json.loads(r[5])
             except json.JSONDecodeError:
                 continue
-            if symbol_name in calls:
-                out.append(dict(zip(("file_path", "name", "kind", "start_line",
-                                     "end_line"), r[:5])))
+            hit = None
+            for call in calls:
+                if call == bare:
+                    hit = (call, "direct")
+                    break
+                receiver, name = _call_target(call)
+                if name == bare and receiver and hit is None:
+                    hit = (call, "attr")
+            if hit is not None:
+                row = dict(zip(("file_path", "name", "kind", "start_line",
+                                "end_line"), r[:5]))
+                row["call"], row["via"] = hit
+                out.append(row)
         return out
+    finally:
+        conn.close()
+
+
+def imports_for(root: str | Path, file_path: str) -> list[str]:
+    conn = connect(root)
+    try:
+        return [r[0] for r in conn.execute(
+            "SELECT text FROM imports WHERE file_path=?", (file_path,))]
+    finally:
+        conn.close()
+
+
+def caller_confidence(caller: dict, definition: dict,
+                      caller_imports: list[str]) -> str:
+    """``sure`` / ``likely`` / ``maybe`` that *caller* reaches *definition*.
+
+    sure   - same file (direct or ``self.`` call); the receiver names the
+             definition's module (``indexer.find_callers``); or a direct call
+             in a file that imports the name from that module
+    likely - a direct call in a file that imports the module or the name
+    maybe  - a name match only: ``obj.name()`` on an unknown receiver, or no
+             import connects the two files
+    """
+    def_file = definition["file_path"]
+    stem = Path(def_file).stem
+    name = definition["name"]
+    receiver, _ = _call_target(caller.get("call", name))
+    last_receiver = _CALL_SEP.split(receiver)[-1].strip() if receiver else ""
+    direct = caller.get("via", "direct") == "direct"
+    same_file = caller["file_path"] == def_file
+    if same_file and (direct or receiver in _SELF_PREFIXES):
+        return "sure"
+    if last_receiver and last_receiver == stem:
+        return "sure"
+    if not direct:
+        return "maybe"
+    stem_rx = re.compile(rf"\b{re.escape(stem)}\b")
+    name_rx = re.compile(rf"\b{re.escape(name)}\b")
+    if any(stem_rx.search(imp) and name_rx.search(imp) for imp in caller_imports):
+        return "sure"
+    if any(stem_rx.search(imp) or name_rx.search(imp) for imp in caller_imports):
+        return "likely"
+    return "likely" if same_file else "maybe"
+
+
+def all_symbols(root: str | Path) -> list[dict]:
+    """Every indexed symbol (for repo maps), ordered by file then line."""
+    conn = connect(root)
+    try:
+        rows = conn.execute(
+            "SELECT file_path, name, kind, signature, start_line, end_line,"
+            " calls_raw FROM symbols ORDER BY file_path, start_line").fetchall()
+        return [dict(zip(("file_path", "name", "kind", "signature",
+                          "start_line", "end_line", "calls_raw"), r)) for r in rows]
     finally:
         conn.close()

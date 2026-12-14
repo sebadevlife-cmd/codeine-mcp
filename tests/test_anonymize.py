@@ -328,13 +328,13 @@ def test_register_tools_adds_the_three_tools_without_the_instance_decorator():
     assert {"anonymize_text", "reveal_text", "detect_sensitive"} <= names
 
 
-def test_app_main_exposes_all_ten_tools_and_the_usage_rule(monkeypatch):
+def test_app_main_exposes_all_tools_and_the_usage_rule(monkeypatch):
     launched = []
     monkeypatch.setattr(server, "main", lambda: launched.append(True))
     app.main()
     assert launched == [True]
     names = {tool.name for tool in asyncio.run(server.mcp.list_tools())}
-    assert len(names) == 10
+    assert len(names) == 15
     assert {"anonymize_text", "reveal_text", "detect_sensitive"} <= names
     assert "get_file_skeleton" in names
     assert "anonymize_text" in (server.mcp.instructions or "")
