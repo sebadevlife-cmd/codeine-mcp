@@ -72,3 +72,14 @@ jobs:
         with:
           name: codeine-benchmark
           path: benchmarks/codeine-metrics.json
+
+      - name: Live public CTI provider diagnostics (non-blocking)
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: python scripts/smoke_cti_providers.py
+
+      - name: Upload CTI connectivity diagnostics
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeine-cti-providers
+          path: benchmarks/cti-providers.json
