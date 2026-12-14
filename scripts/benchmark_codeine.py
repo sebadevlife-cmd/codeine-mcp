@@ -128,6 +128,19 @@ def run():
         ]
         for name, action, reference in cases:
             report["cases"].append(metric(name, action, reference))
+        edit_file = root / "edit.py"
+        edit_source = ("def target():\n    return 0\n\n"
+                       + "\n".join(f"def sibling_{i}():\n    return {i}\n"
+                                    for i in range(120)))
+        edit_file.write_text(edit_source, encoding="utf-8")
+        def patch_action():
+            result = server.surgical_patch(
+                "edit.py", "target", "def target():\n    return 42",
+                workspace_root=str(root))
+            if not result.startswith("[PATCHED]"):
+                raise AssertionError("Synthetic patch failed: " + result)
+            return result
+        report["cases"].append(metric("surgical_patch", patch_action, edit_source))
         raw_log = "\n".join(
             f"progress: operation {i:04d} completed successfully" for i in range(800)
         ) + "\n238 passed in 6.94s\n"
