@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import collections
 import datetime
-import difflib
 import fnmatch
 import functools
 import hashlib
@@ -759,7 +758,8 @@ def surgical_patch(file_path: str, symbol_name: str, new_code: str,
             if position != "after" or not new_lines:
                 return "[ERROR] symbol_name is required (or use position='after' to append)"
             sep = [""] if src_lines and src_lines[-1].strip() else []
-            patched_lines = src_lines + sep + new_lines
+            edit_start = edit_end = len(src_lines)
+            replacement = sep + new_lines
             where, action = len(src_lines) + len(sep) + 1, "appended"
         else:
             target = _find_symbol_node(source, lang, symbol_name)
@@ -778,44 +778,44 @@ def surgical_patch(file_path: str, symbol_name: str, new_code: str,
             outer = _outer_node(target)
             o_s, o_e = outer.start_point[0], outer.end_point[0]
             if position == "replace" and new_lines:
-                patched_lines = src_lines[:s_idx] + new_lines + src_lines[e_idx + 1:]
+                edit_start, edit_end = s_idx, e_idx + 1
+                replacement = new_lines
                 where, action = s_idx + 1, "replaced"
             elif position == "replace":
-                before, after = src_lines[:o_s], src_lines[o_e + 1:]
-                while before and after and not before[-1].strip() and not after[0].strip():
-                    after = after[1:]  # do not leave a double gap behind
-                patched_lines = before + after
+                edit_start, edit_end = o_s, o_e + 1
+                while (edit_start > 0 and edit_end < len(src_lines)
+                       and not src_lines[edit_start - 1].strip()
+                       and not src_lines[edit_end].strip()):
+                    edit_end += 1  # do not leave a double gap behind
+                replacement = []
                 where, action = o_s + 1, "deleted"
             elif not new_lines:
                 return "[ERROR] new_code is empty: nothing to insert"
             elif position == "before":
-                patched_lines = src_lines[:o_s] + new_lines + [""] + src_lines[o_s:]
+                edit_start = edit_end = o_s
+                replacement = new_lines + [""]
                 where, action = o_s + 1, "inserted before"
             else:
-                patched_lines = src_lines[:o_e + 1] + [""] + new_lines + src_lines[o_e + 1:]
+                edit_start = edit_end = o_e + 1
+                replacement = [""] + new_lines
                 where, action = o_e + 3, "inserted after"
 
-        # Preserve untouched lines byte-for-byte, including mixed CRLF/LF.
-        # Only inserted/replaced lines adopt the file's prevailing terminator.
+        # Linear splice: untouched lines retain their exact CRLF/LF bytes.
+        # Avoid whole-file diffs (quadratic on large files with repeated lines).
         originals = source.splitlines(keepends=True)
         default_newline = ("\r\n" if source.count("\r\n") * 2 > source.count("\n")
                            else "\n")
-        pieces = []
-        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
-                a=src_lines, b=patched_lines, autojunk=False).get_opcodes():
-            if tag == "equal":
-                pieces.extend(originals[i1:i2])
-            else:
-                pieces.extend(line + default_newline for line in patched_lines[j1:j2])
-        for idx in range(len(pieces) - 1):
-            if not pieces[idx].endswith(("\r", "\n")):
-                pieces[idx] += default_newline
-        if pieces:
-            if source and not source.endswith(("\r", "\n")):
-                pieces[-1] = pieces[-1].rstrip("\r\n")
-            elif not pieces[-1].endswith(("\r", "\n")):
-                pieces[-1] += default_newline
-        patched = "".join(pieces)
+        head = "".join(originals[:edit_start])
+        tail = "".join(originals[edit_end:])
+        body = default_newline.join(replacement)
+        if body:
+            if head and not head.endswith(("\r", "\n")):
+                head += default_newline
+            if tail or not source or source.endswith(("\r", "\n")):
+                body += default_newline
+        elif head and tail and not head.endswith(("\r", "\n")):
+            head += default_newline
+        patched = head + body + tail
         ok, err = parser.validate_syntax(patched, lang)
         if not ok:
             return f"[REJECTED - no changes written] Tree-sitter says:\n  {err}"
