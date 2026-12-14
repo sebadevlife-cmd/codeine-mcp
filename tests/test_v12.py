@@ -305,3 +305,44 @@ def test_tool_descriptions_stay_compact():
                for t in codeine_tools)
     assert len(codeine_tools) == 12
     assert size / 4 < 2400, f"codeine tool schemas grew to ~{size // 4} tokens"
+
+
+def test_qualified_method_read_only_returns_requested_class(tmp_path):
+    (tmp_path / "multi.py").write_text(
+        "class A:\n"
+        "    def invoke(self):\n"
+        "        return 1\n\n"
+        "class B:\n"
+        "    def invoke(self):\n"
+        "        return 2\n", encoding="utf-8"
+    )
+    out = srv.read_symbol("B.invoke", "multi.py", str(tmp_path))
+    assert "return 2" in out
+    assert "return 1" not in out
+    context = srv.symbol_context("B.invoke", "multi.py", str(tmp_path))
+    assert "return 2" in context and "return 1" not in context
+
+
+def test_attribute_caller_in_impact_graph(tmp_path):
+    (tmp_path / "service.py").write_text(
+        "class Service:\n"
+        "    def _helper(self):\n"
+        "        return 1\n\n"
+        "    def run(self):\n"
+        "        return self._helper()\n", encoding="utf-8"
+    )
+    result = srv.impact_graph("_helper", str(tmp_path))
+    assert "Called by" in result and "run" in result
+    assert any(x["name"] == "run" and x["via"] == "attr"
+               for x in indexer.find_callers(tmp_path, "_helper"))
+
+
+def test_call_site_after_first_32_is_indexed(tmp_path):
+    body = "\n".join(f"    func{i}()" for i in range(40))
+    (tmp_path / "many.py").write_text(
+        "def late():\n    return 1\n\n"
+        f"def runner():\n{body}\n    return late()\n",
+        encoding="utf-8",
+    )
+    indexer.ensure_index(tmp_path)
+    assert any(row["name"] == "runner" for row in indexer.find_callers(tmp_path, "late"))
