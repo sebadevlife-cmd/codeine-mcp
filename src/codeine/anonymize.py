@@ -215,11 +215,11 @@ def open_token(entity_type: str, token_id: str, ciphertext_b64: str, tag_b64: st
 Verdict = bool | int | None
 Validator = Callable[[re.Match[str], str], Verdict]
 
-_UPPER = "A-ZÁÉÍÓÚÑÜÀÈÌÒÙÂÊÎÔÛÇ"
-_LOWER = "a-záéíóúñüàèìòùâêîôûç"
+_UPPER = "A-ZÁÉÍÓÚÑÜÀÈÌÒÙÂÊÎÔÛÇÃÕ"
+_LOWER = "a-záéíóúñüàèìòùâêîôûçãõ"
 _NAME_WORD = rf"(?:[{_UPPER}][{_LOWER}'’\-]+|[{_UPPER}]{{2,}}\.?)"
-_NAME_CONNECTOR = r"(?:(?:de|del|la|las|los|van|von|da|di|du|y|e|Mac|Mc)\s+)?"
-_NAME = rf"{_NAME_WORD}(?:\s+{_NAME_CONNECTOR}{_NAME_WORD}){{0,3}}"
+_NAME_CONNECTOR = r"(?:(?:de|del|la|las|los|van|von|der|den|da|das|do|dos|di|du|le|y|e|Mac|Mc)[ \t]+){0,2}"
+_NAME = rf"{_NAME_WORD}(?:[ \t]+{_NAME_CONNECTOR}{_NAME_WORD}){{0,3}}"
 _PERSON_CUE = (
     r"(?i:nombre(?:\s+(?:completo|y\s+apellidos))?|se\s+llama|contacto|solicitante|titular|a\s+nombre\s+de"
     r"|firmado\s+por|suscrito\s+por|atendido\s+por|Sr\.|Sra\.|Srta\.|D\.|Dña\.?|Dr\.|Dra\.|Mr\.|Mrs\.|Ms\.|Prof\.)"
@@ -485,7 +485,7 @@ def _detectors() -> list[_Detector]:
         _Detector("SENDGRID_KEY", re.compile(r"(?<![A-Za-z0-9_])SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")),
         _Detector("TELEGRAM_BOT", re.compile(r"(?<!\d)\d{8,10}:[A-Za-z0-9_-]{30,45}(?![A-Za-z0-9_-])")),
         # --- Contact, financial & crypto ---
-        _Detector("EMAIL", re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w.-])")),
+        _Detector("EMAIL", re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w-]|\.[A-Za-z0-9])")),
         _Detector("IBAN", re.compile(r"(?<![A-Z0-9])" + _iban_pattern() + r"(?![A-Z0-9])"), _valid_iban),
         _Detector("SWIFT_BIC", re.compile(r"(?<![\w-])(?i:SWIFT(?:/BIC)?|BIC(?:/SWIFT)?)[\"']?\s*[:=#]?\s*[\"']?(?P<value>[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)(?![A-Z0-9])")),
         _Detector("CARD", re.compile(r"(?<![\w.-])\d(?:[ -]?\d){11,18}(?!\d)"), _valid_card),
@@ -515,9 +515,9 @@ def _detectors() -> list[_Detector]:
         _Detector("IPV6", re.compile(r"(?<![A-Fa-f0-9:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![A-Fa-f0-9:])"), _valid_ipv6),
         _Detector("IPV4", re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])"), _valid_ipv4),
         # --- Phone & generic secrets ---
-        _Detector("PHONE", re.compile(r"(?<![\w+.-])(?:\+34[ -]?)?[6789]\d{2}[ -]?\d{3}[ -]?\d{3}(?![\w-])|(?<![\w+.-])\+(?:\d[ -]?){6,14}\d(?![\d])")),
+        _Detector("PHONE", re.compile(r"(?<![\w+.-])(?:\+34[ -]?)?(?:[6789]\d{2}[ -]?\d{3}[ -]?\d{3}|[89]\d[ -]?\d{3}[ -]?\d{2}[ -]?\d{2})(?![\w-])|(?<![\w+.-])\+(?:\d[ -]?){6,14}\d(?![\d])")),
         _Detector("SECRET", re.compile(
-            rf"(?<![\w-])[\"']?{_SECRET_KEY}[\"']?\s*[:=]\s*(?P<value>[\"'][^\"'\n]{{6,}}?[\"']|[^\s\"',;<>()\[\]{{}}]{{6,}})",
+            rf"(?<![\w-])(?:[A-Za-z0-9]+[_-])*[\"']?{_SECRET_KEY}[\"']?\s*[:=]\s*(?P<value>[\"'][^\"'\n]{{6,}}?[\"']|[^\s\"',;<>()\[\]{{}}]{{6,}})",
             re.IGNORECASE,
         ), _valid_secret),
         # --- Personal, health, vehicle, location & organizations ---
