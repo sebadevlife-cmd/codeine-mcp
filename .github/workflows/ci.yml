@@ -56,8 +56,8 @@ jobs:
           send({"jsonrpc": "2.0", "method": "notifications/initialized"})
           send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
           tools = {t["name"] for t in json.loads(proc.stdout.readline())["result"]["tools"]}
-          expected = {"anonymize_text", "reveal_text", "detect_sensitive"}
-          assert len(tools) == 15 and expected <= tools, sorted(tools)
+          expected = {"anonymize_text", "reveal_text", "detect_sensitive", "check_package_cti", "scan_repo_iocs", "sanitize_external_input"}
+          assert len(tools) == 18 and expected <= tools, sorted(tools)
           print("stdio handshake OK:", msg["result"]["serverInfo"], sorted(tools))
           proc.stdin.close()
           proc.wait(timeout=10)

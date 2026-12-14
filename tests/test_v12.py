@@ -300,7 +300,7 @@ def test_tool_descriptions_stay_compact():
 
     tools = asyncio.run(srv.mcp.list_tools())
     codeine_tools = [t for t in tools if t.name not in
-                     {"anonymize_text", "reveal_text", "detect_sensitive"}]
+                     {"anonymize_text", "reveal_text", "detect_sensitive", "check_package_cti", "scan_repo_iocs", "sanitize_external_input"}]
     size = sum(len(json.dumps({"n": t.name, "d": t.description, "s": t.inputSchema}))
                for t in codeine_tools)
     assert len(codeine_tools) == 12

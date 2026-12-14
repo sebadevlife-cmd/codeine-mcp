@@ -334,7 +334,7 @@ def test_app_main_exposes_all_tools_and_the_usage_rule(monkeypatch):
     app.main()
     assert launched == [True]
     names = {tool.name for tool in asyncio.run(server.mcp.list_tools())}
-    assert len(names) == 15
+    assert len(names) == 18
     assert {"anonymize_text", "reveal_text", "detect_sensitive"} <= names
     assert "get_file_skeleton" in names
     assert "anonymize_text" in (server.mcp.instructions or "")

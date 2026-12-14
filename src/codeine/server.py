@@ -22,7 +22,10 @@ import re
 import time
 from pathlib import Path
 
-from mcp.server.fastmcp import FastMCP
+from .hud import GuardedMCP, active_tracker, baseline, note
+from .guard import ast_security_guard
+from .outbound import restore_patch
+from .packages import manifest_warning, preflight
 
 from . import connectors, indexer, parser, runner
 
@@ -46,12 +49,12 @@ CHARS_PER_TOKEN = 4
 _STATS: dict[str, dict[str, int]] = collections.defaultdict(
     lambda: {"calls": 0, "out_chars": 0, "baseline_chars": 0})
 _SESSION_START = time.time()
-_baseline = {"chars": 0}
+
 
 
 def _note_baseline(chars: int) -> None:
     """Record what the call would have cost without Codeine (in chars)."""
-    _baseline["chars"] += max(0, int(chars))
+    baseline.set(baseline.get() + max(0, int(chars)))
 
 
 def _log_enabled() -> bool:
@@ -79,7 +82,7 @@ def _write_log(line: str) -> None:
         pass
 
 
-mcp = FastMCP(
+mcp = GuardedMCP(
     "codeine",
     instructions=(
         "Codeine: token-efficient code intelligence. Prefer it over reading "
@@ -100,7 +103,7 @@ def _tool_with_logging(*dargs, **dkwargs):
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
             tool_name = fn.__name__
-            _baseline["chars"] = 0
+            baseline.set(0)
             start = time.time()
             try:
                 res = fn(*args, **kwargs)
@@ -111,11 +114,12 @@ def _tool_with_logging(*dargs, **dkwargs):
                 raise
             dur = time.time() - start
             chars_out = len(res) if isinstance(res, str) else 0
-            base = _baseline["chars"]
-            stat = _STATS[tool_name]
-            stat["calls"] += 1
-            stat["out_chars"] += chars_out
-            stat["baseline_chars"] += max(base, chars_out) if base else chars_out
+            base = baseline.get()
+            if active_tracker.get() is None:
+                stat = _STATS[tool_name]
+                stat["calls"] += 1
+                stat["out_chars"] += chars_out
+                stat["baseline_chars"] += max(base, chars_out) if base else chars_out
             if _log_enabled():
                 ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 try:
@@ -381,6 +385,8 @@ def _iter_text_files(root: Path, glob: str):
             continue
         for entry in entries:
             try:
+                if entry.is_symlink():
+                    continue
                 if entry.is_dir():
                     if entry.name not in indexer.IGNORED_DIRS:
                         stack.append(entry)
@@ -499,7 +505,11 @@ def read_lines(file_path: str, start: int = 1, end: int = 0,
     `L<n>:` prefixed, max 300 lines. end=0 -> start+99."""
     try:
         root, abs_file = _resolve(workspace_root, file_path)
-        lines = _read_text(abs_file).splitlines()
+        source = _read_text(abs_file)
+        _note_baseline(len(source))
+        warning = manifest_warning(abs_file)
+        suffix = "\n" + warning if warning else ""
+        lines = source.splitlines()
         if not lines:
             return f"[{file_path}] (empty file)"
         lo = max(1, start)
@@ -508,7 +518,7 @@ def read_lines(file_path: str, start: int = 1, end: int = 0,
         if lo > len(lines):
             return f"[{file_path}] has only {len(lines)} lines."
         more = f" (file has {len(lines)} lines)" if hi < len(lines) or lo > 1 else ""
-        return f"[{_rel(root, abs_file)}:{lo}-{hi}]{more}\n{_numbered(lines, lo, hi)}"
+        return f"[{_rel(root, abs_file)}:{lo}-{hi}]{more}\n{_numbered(lines, lo, hi)}{suffix}"
     except ValueError as exc:
         return f"[ERROR] {exc}"
     except OSError as exc:
@@ -700,7 +710,8 @@ def _outer_node(node):
 @mcp.tool()
 def surgical_patch(file_path: str, symbol_name: str, new_code: str,
                    workspace_root: str = ".", position: str = "replace",
-                   expected_hash: str = "", check_command: str = "") -> str:
+                   expected_hash: str = "", check_command: str = "",
+                   acknowledge_risk: bool = False) -> str:
     """Edit one symbol (`func` or `Class.method`). position: replace |
     before | after (insert new_code); replace with empty new_code deletes;
     symbol_name="" + after appends to file. Tree-sitter validates first:
@@ -715,7 +726,10 @@ def surgical_patch(file_path: str, symbol_name: str, new_code: str,
             return "[ERROR] position must be replace, before or after"
 
         source = _read_text(abs_file) if abs_file.exists() else ""
+        _note_baseline(len(source))
         src_lines = source.splitlines()
+        if "<REDACTED_" in new_code and (position != "replace" or not symbol_name):
+            return "[REJECTED] Secret references require in-place replacement"
         new_lines = new_code.rstrip("\n").splitlines() if new_code.strip() else []
 
         if not symbol_name:
@@ -735,6 +749,9 @@ def surgical_patch(file_path: str, symbol_name: str, new_code: str,
                 if current != expected_hash.lstrip("#"):
                     return (f"[REJECTED - stale] '{symbol_name}' changed since it was "
                             f"read (hash now #{current}). Re-read it, then patch.")
+            if "<REDACTED_" in new_code:
+                new_code = restore_patch(new_code, "\n".join(src_lines[s_idx:e_idx+1]))
+                new_lines = new_code.rstrip("\n").splitlines()
             outer = _outer_node(target)
             o_s, o_e = outer.start_point[0], outer.end_point[0]
             if position == "replace" and new_lines:
@@ -760,6 +777,14 @@ def surgical_patch(file_path: str, symbol_name: str, new_code: str,
         if not ok:
             return f"[REJECTED - no changes written] Tree-sitter says:\n  {err}"
 
+        if check_command and (msg := preflight(check_command, root)):
+            return "[REJECTED] " + msg
+        risk = ast_security_guard(source, patched, lang)
+        if risk:
+            note("detected" if acknowledge_risk else "blocked")
+            if not acknowledge_risk:
+                return risk
+
         # Forced UTF-8, newline="" keeps the original line endings untouched.
         abs_file.write_text(patched, encoding="utf-8", newline="")
         rel = _rel(root, abs_file)
@@ -770,7 +795,8 @@ def surgical_patch(file_path: str, symbol_name: str, new_code: str,
                f"({len(new_lines)} new lines). Syntax OK, index updated."
                + (f" #{new_hash}" if new_hash and action == "replaced" else ""))
         if check_command:
-            check, _ = runner.run_pruned_raw(check_command, str(root), 120)
+            check, raw_chars = runner.run_pruned_raw(check_command, str(root), 120)
+            _note_baseline(raw_chars)
             msg += "\n[check]\n" + check
         return msg
     except ValueError as exc:
@@ -791,6 +817,8 @@ def run_pruned_command(command: str, workspace_root: str = ".",
     """Run a shell command (tests/build/lint) with cleaned, pruned output:
     ANSI and third-party stack frames removed, repeats folded; success ->
     summary + last `tail` lines; failure -> head + error lines + tail."""
+    if msg := preflight(command, _abs(workspace_root)):
+        return "[BLOCKED] " + msg
     text, raw_chars = runner.run_pruned_raw(command, str(_abs(workspace_root)),
                                             timeout, tail)
     _note_baseline(raw_chars)
@@ -810,6 +838,8 @@ def inspect_external_schema(service: str, target: str = "",
 @mcp.tool()
 def codeine_stats() -> str:
     """Token savings of this session per tool (estimated, chars/4)."""
+    if tracker := active_tracker.get():
+        return tracker.report()
     if not _STATS:
         return "[codeine stats] no tool calls yet."
     mins = (time.time() - _SESSION_START) / 60
