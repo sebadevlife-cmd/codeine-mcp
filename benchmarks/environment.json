@@ -1,0 +1,59 @@
+{
+  "os": {
+    "platform": "Windows-11-10.0.26100-SP0",
+    "system": "Windows",
+    "release": "11",
+    "machine": "AMD64",
+    "windows_build": "26100"
+  },
+  "cpu": "Intel(R) Core(TM) i5-6300U CPU @ 2.40GHz",
+  "cpu_cores_threads": "2/4",
+  "ram_gib": "15,9",
+  "disk_free_gib": "169,4",
+  "python": {
+    "version": "3.14.3",
+    "executable": "C:\\Users\\Usuario\\Developer\\codeine-mcp\\.venv\\Scripts\\python.exe",
+    "implementation": "CPython"
+  },
+  "codeine": {
+    "import_version": "1.2.0",
+    "dist_metadata": "1.1.0",
+    "dist_metadata_note": "the project .venv still reports 1.1.0: its console script is locked by a running client"
+  },
+  "packages": {
+    "mcp": "1.30.0",
+    "tiktoken": "0.14.0",
+    "tree-sitter": "0.26.0",
+    "tree-sitter-language-pack": "1.22.1",
+    "cvss": "3.6",
+    "pytest": "9.2.0",
+    "click": "8.5.0"
+  },
+  "toolchain": {
+    "uv": "uv 0.10.7 (08ab1a344 2026-02-27)",
+    "git": "git version 2.56.0.windows.2",
+    "gh": "gh version 2.106.0 (2026-11-25)",
+    "codex": "codex-cli 0.178.0-alpha.5",
+    "codex_on_path": "not on PATH"
+  },
+  "repository": {
+    "path": "C:\\Users\\Usuario\\Developer\\codeine-mcp",
+    "branch": "codex/cti-session-hud",
+    "commit": "43b37172f29b6c9a79587aec650d96881cdbdbfc",
+    "commit_short": "43b3717",
+    "dirty": true,
+    "remote": "https://github.com/sebadevlife-cmd/codeine-mcp"
+  },
+  "installs": {
+    "global_tool": "C:\\Users\\Usuario\\.local\\bin\\codeine-mcp.exe",
+    "global_tool_exists": true,
+    "project_venv": "C:\\Users\\Usuario\\Developer\\codeine-mcp\\.venv\\Scripts\\codeine-mcp.exe",
+    "project_venv_exists": true,
+    "legacy_venv": "C:\\Users\\Usuario\\AppData\\Local\\Temp\\codeine-legacy-venv\\Scripts\\codeine-mcp.exe",
+    "legacy_venv_exists": true
+  },
+  "notes": [
+    "No GPU; benchmark runs on an Intel i5-6300U (laptop, 2 cores / 4 threads).",
+    "Wall-clock timings are sensitive to thermal throttling on this machine."
+  ]
+}

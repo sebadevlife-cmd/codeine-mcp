@@ -22,7 +22,9 @@ classifiers = [
     "Topic :: Software Development :: Libraries",
 ]
 dependencies = [
-    "mcp>=1.2.0,<2.0.0",
+    "mcp>=1.12.0,<2.0.0",
+    "tiktoken>=0.8,<1",
+    "cvss>=3.6,<4",
     "tree-sitter>=0.23.0,<1",
     "tree-sitter-language-pack>=0.6.0,<2",
 ]
@@ -32,6 +34,7 @@ postgres = ["pg8000>=1.30"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]
+codeine-setup = "codeine.setup:main"
 codeine-mcp = "codeine.app:main"
 codeine-anonymize = "codeine.anonymize_cli:main"
 

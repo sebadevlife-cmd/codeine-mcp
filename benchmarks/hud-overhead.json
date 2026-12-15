@@ -1,0 +1,15 @@
+{
+  "kind": "hud_and_outbound_overhead",
+  "body_tokens": 2838,
+  "trailer_line": "[CODEINE_HUD] Saved: 0.0k tok (-0%) | Action: read symbol | CTI: clean",
+  "trailer_tokens": 27,
+  "trailer_overhead_pct": 0.95,
+  "finish_median_ms": 0.66,
+  "sanitize_external_input_median_ms": 2.778,
+  "guard_outbound_context_median_ms": 13.322,
+  "notes": [
+    "tiktoken o200k_base, exact token counts, not chars/4.",
+    "HUD is always on: 'with vs without' is measured on its parts, not by a flag.",
+    "Body is the first 12 kB of server.py, used as a representative tool result."
+  ]
+}

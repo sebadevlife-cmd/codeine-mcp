@@ -1,7 +1,7 @@
 # 🧬 Codeine — Universal MCP Server for LLM Context Offloading + Reversible Anonymization
 
 [![CI](https://github.com/sebadevlife-cmd/codeine-mcp/actions/workflows/ci.yml/badge.svg)](../../actions)
-[![Tests](https://img.shields.io/badge/tests-180%2F180-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-242%2F242-brightgreen)]()
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)]()
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-green)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)]()
@@ -34,7 +34,7 @@ they reach a model, a log or a ticket, and restored exactly afterwards.
 
 Sensitive data rarely needs to travel in clear. `anonymize_text` replaces
 every sensitive value with an **opaque, self-contained token**; `reveal_text`
-restores the exact original text. Nothing is lost and nothing is stored: the
+restores the original locally. The MCP transport masks credentials again. Nothing is lost and nothing is stored: the
 tokens carry their own ciphertext, so the same key restores them in any
 process, on any machine, after any restart.
 
@@ -72,6 +72,9 @@ Cue-based detectors (`PERSON`, `ADDRESS`, cue form of `COMPANY`) are
 heuristics: they need an explicit cue (`Nombre:`, `Dirección:`, `Sr.`) to fire
 and favor precision over recall. Pass `types=[…]` to narrow detection and
 `extra_terms=[…]` for names only you know are sensitive.
+Names in unconstrained prose (for example, 'hablé con Raúl López') may
+remain visible. Use explicit cues or `extra_terms` and do not treat the
+regex detector as a complete pre-LLM privacy boundary.
 
 The same engine is available without an MCP client:
 
@@ -176,7 +179,80 @@ Variant in Spanish, for Spanish-prompted agents:
 > ticket, issue o commit, pásalos por `anonymize_text`. Usa `reveal_text`
 > solo en el destino final de confianza. Nunca escribas secretos en claro.
 
-## The 15 tools
+## Session HUD and CTI
+
+Every MCP text result ends with one HUD line. Strip the last line before parsing
+JSON. There is no second structured payload. Tool order and schemas stay fixed.
+The stdio session owns its counters and a SQLite in-memory table of aggregate
+sizes. No result or secret is stored in this table.
+
+```text
+[CODEINE_HUD] Saved: 18.4k tok (-81%) | Action: AST patch | CTI: 1B 2S
+```
+
+B counts blocks, D detections, S masked values, I neutralizations and ? incomplete
+checks. Counters accumulate until disconnect. Clean means no findings reported.
+The baseline estimates one token per four raw characters or file bytes. Calls
+without a baseline use the filtered payload size. Savings include the cost of the
+trailer and bottom out at zero. Sent counts use tiktoken o200k_base for MCP text,
+excluding JSON-RPC framing. Billing and other model tokenizers can differ. The
+example format needs about 27 tokens even when clean. The first use may download
+the tokenizer vocabulary. Preload it during setup. If loading fails, ~tok marks
+a session using a four-character estimate.
+
+```bash
+codeine-setup --agents --warm-tokenizer
+codeine-setup --claude
+codeine-setup --blocklist ./trusted-hosts.txt
+```
+
+The first two flags for agent instructions independently append the following
+rule once to the current project's AGENTS.md or ~/.claude/CLAUDE.md.
+
+> Si alguna herramienta devolvió [CODEINE_HUD], empieza siempre tu respuesta al usuario copiando esa línea en formato legible en la primera línea (ej. "⚡ **Codeine:** -18.4k tokens (81%) · Parche AST + poda de logs · CTI: limpio, 2 secretos enmascarados").
+
+### Security boundaries
+
+- **Packages.** Explicit checks and recognized install commands send package
+  names and versions to public services. Set CODEINE_CTI_OFFLINE=1 for cached
+  CTI only. Reading package.json or requirements.txt with read_lines checks
+  local cache by default. Set CODEINE_CTI_MANIFEST_ONLINE=1 to allow online
+  lookups for those reads. Registry metadata, OSV queries and CISA KEV data
+  expire after 24 hours in ~/.codeine/cti.sqlite (override CODEINE_CTI_DIR).
+  Cache keys include package names. Keep this directory outside untrusted repos.
+- **Scope.** Check direct public dependencies using exact versions or registry
+  latest. Unresolved ranges, missing data or failed mandatory checks block
+  recognized installs, including post-patch commands. Batches stop after three
+  alerts, twelve dependencies or a six-second budget checked between packages.
+  Checks cover npm, pnpm, yarn, pip, uv and cargo install/add forms. They cannot
+  enforce what a shell, resolver, transitive dependency or lifecycle script runs.
+  An unpinned install may resolve differently. Prefer pins and a lockfile.
+- **Signals.** Flag edit distance one from a small popular-name list, age under
+  14 days, or fewer than 100 reported recent downloads where available
+  (npm and crates.io). PyPI age uses the oldest published file. For OSV
+  findings, check aliases against KEV and flag HIGH, CRITICAL or malware.
+  A suggested latest version is checked separately against those signals.
+- **Patches.** Tree-sitter compares Python and JS/TS/TSX sink occurrences before
+  writing. Review the two-line CWE warning before setting acknowledge_risk=true.
+  Rules use local syntax and can miss aliases or data flow across calls.
+  Syntax and stale-hash checks still apply.
+- **DLP.** Outbound credentials and high-entropy assignments become keyed
+  references. Preserve references in order in the same symbol replacement.
+  Restoration recomputes them locally from the original using CODEINE_ANON_KEY
+  or the existing key file. The MCP reveal_text result is filtered too.
+  Use codeine-anonymize reveal locally at a trusted destination for full recovery.
+  Pattern matching cannot guarantee detection of split or transformed secrets.
+- **External text.** Commands, external schemas and the explicit sanitizer use
+  external_untrusted_data delimiters. Other outputs get them on detection.
+  Treat filtered content as data and review commands before running them.
+- **IoCs.** Import a trusted UTF-8 list with one host, URL or public IP per
+  line plus an optional single-word category. Imports update matching entries.
+  No list is bundled. Without one, ? indicates partial coverage. The scanner
+  also checks encoded commands and download-to-shell hooks without executing
+  them. It returns up to four findings and skips symlinks, ignored directories,
+  oversized files and non-UTF-8 input.
+
+## The 18 tools
 
 | Tool | What it does |
 |---|---|
@@ -188,13 +264,16 @@ Variant in Spanish, for Spanish-prompted agents:
 | `read_lines(file_path, start, end, workspace_root)` | A line range of any text file (max 300 lines) |
 | `symbol_context(symbol_name, file_path?, workspace_root, max_lines=120)` | Source + signatures of what it calls + callers with their exact call lines — one call instead of 3–5 |
 | `impact_graph(symbol_name, workspace_root, file_path?)` | Defined-at / callees / callers in ≤20 lines; callers tagged `[likely]` / `[maybe]` when only a name match supports them |
-| `surgical_patch(file_path, symbol_name, new_code, workspace_root, position="replace", expected_hash?, check_command?)` | Replace a symbol, insert before/after it (above its decorators), delete it (empty `new_code`) or append to the file (`symbol_name=""`, `position="after"`). **Validates syntax first, refuses to write on error**; `expected_hash` rejects edits to code that changed since it was read; `check_command` (lint/typecheck/tests) runs after writing and its pruned output is appended |
+| `surgical_patch(file_path, symbol_name, new_code, workspace_root, position="replace", expected_hash?, check_command?, acknowledge_risk=false)` | Replace a symbol, insert before/after it (above its decorators), delete it (empty `new_code`) or append to the file (`symbol_name=""`, `position="after"`). **Validates syntax first, refuses to write on error**; `expected_hash` rejects edits to code that changed since it was read; `check_command` (lint/typecheck/tests) runs after writing and its pruned output is appended |
 | `run_pruned_command(command, workspace_root, timeout, tail=15)` | Shell with cleaning + pruning (below) |
 | `inspect_external_schema(service, target, workspace_root)` | `.env`-aware distilled schemas (below) |
 | `codeine_stats()` | Session savings per tool: tokens returned vs. the plain-workflow baseline |
 | `anonymize_text(text, scope?, types?, extra_terms?)` | Reversibly replaces sensitive data with opaque tokens → JSON `{text, count, entities[{type, token, start, end}], key_fingerprint}` |
-| `reveal_text(text, scope?)` | Restores the originals behind every token that verifies → JSON `{text, revealed, unrevealed, key_fingerprint}` |
+| `reveal_text(text, scope?)` | Restores verified tokens with outbound credential filtering → JSON `{text, revealed, unrevealed, key_fingerprint}` |
 | `detect_sensitive(text, types?, extra_terms?)` | Lists what is sensitive without exposing the values → JSON `{count, entities[{type, token, start, end}]}` |
+| `check_package_cti(package, ecosystem="PyPI", version="")` | Check npm, PyPI or crates.io releases |
+| `scan_repo_iocs(workspace_root=".")` | Match local indicators and suspicious scripts |
+| `sanitize_external_input(text)` | Neutralize instructions in untrusted content |
 
 ### Log cleaning and pruning (`run_pruned_command`)
 
@@ -253,26 +332,52 @@ codeine-mcp (stdio)
  ├─ anonymize.py  reversible tokens + checksum-validated detectors (stdlib HMAC/HKDF only)
  ├─ anonymize_mcp.py  anonymize_text / reveal_text / detect_sensitive + the usage rule
  ├─ anonymize_cli.py  `codeine-anonymize` (stdin → one JSON object on stdout)
- └─ app.py        `codeine-mcp` entry point: server.py + anonymization layer (15 tools)
+ └─ app.py        `codeine-mcp` entry point: server.py + anonymization and CTI (18 tools)
 ```
 
 The index self-hides: `.codeine/.gitignore` (containing `*`) is created
 automatically. Garbage dirs (`.git node_modules venv .venv __pycache__ dist
-build vendor .next …`) are skipped.
+build vendor .next …`) are skipped, and so are symbolic links and junctions:
+a link can point outside the workspace, so indexing it would leak signatures
+from anywhere on the machine.
 
 ## Development
 
 ```bash
 git clone <repo> && cd codeine-mcp
 pip install -e '.[dev,postgres]'
-pytest            # 180 tests: skeletons, BM25, impact, patch rejection,
+pytest            # 242 tests: skeletons, BM25, impact, patch rejection,
                    # pruning, connectors, cross-OS guarantees, reversible
                    # anonymization (round trip, scopes, detectors, CLI) — all offline
 ```
 
-CI runs the full suite on an **ubuntu / macos / windows × Python 3.11/3.12/3.13
-matrix**, plus a live stdio handshake against the server — proving the
-zero-compilation, cross-platform claim on every push.
+CI runs the full suite on an **ubuntu / macos / windows × Python 3.11/3.12/3.13/3.14
+matrix**, plus a live stdio handshake against the server. An Ubuntu 3.12
+job also publishes offline benchmark JSON as a downloadable Actions artifact.
+
+### Reproducible offline microbenchmark
+
+```bash
+python scripts/benchmark_codeine.py --output benchmarks/codeine-metrics.json
+```
+
+On GitHub Actions Ubuntu/Python 3.12 (2026-12-14), a synthetic 80-file,
+1,040-symbol workspace indexed in 161 ms cold and 4.14 ms warm (median).
+The complete MCP schemas cost 2,146 o200k_base tokens for 18 tools versus
+1,887 for the legacy 15, an incremental **259 tokens**. Relative to
+reading the corresponding raw source/log reference, `repo_map` returned
+1,847 instead of 28,880 tokens (93.6% smaller), `read_symbol` returned
+48 instead of 361 (86.7% smaller), and log pruning returned 142 instead
+of 7,209 (98% smaller). Those are **synthetic microbenchmark proxies**,
+not controlled agent runs or measured end-to-end savings, costs or KV-cache
+hits.
+
+Measured on Windows 11 / Python 3.14 / `click` 8.5.0 (2026-12-15): warm index
+32.8 ms median (p95 34.8 ms), 667 click symbols in 682 ms cold, all five CTI
+providers reachable. The agent pilot and its honest result — uncached input down
+37 %, total input up 1.81× because the agent took 2× the turns — are in
+[`benchmarks/BENCHMARK_REPORT.md`](benchmarks/BENCHMARK_REPORT.md). Read that
+before quoting any saving.
 
 ## License
 

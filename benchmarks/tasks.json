@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "notes": "Fixed prompts, fixed repo copy, fixed model. success.probe is evaluated against the agent's final message; success.command is run inside the isolated copy after the run.",
+  "tasks": [
+    {
+      "id": "T01-architecture",
+      "category": "comprehension",
+      "prompt": "Describe the architecture of this repository in at most 15 lines: the main modules, their responsibilities and how data flows between them. Name each file you describe.",
+      "success": {"probe": "substrings", "all": ["parser.py", "indexer.py", "runner.py", "hud.py", "server.py"]}
+    },
+    {
+      "id": "T02-locate-feature",
+      "category": "locate",
+      "prompt": "Where is the token-savings trailer that is appended to every tool result implemented? Answer with file:line and the name of the function that builds it.",
+      "success": {"probe": "substrings", "all": ["hud.py"]}
+    },
+    {
+      "id": "T03-find-definition",
+      "category": "definition",
+      "prompt": "Find the definition of the function that prunes a successful command log (the success-path summary). Give file:line, its signature and its callers.",
+      "success": {"probe": "regex", "pattern": "runner\\.py:\\d+"}
+    },
+    {
+      "id": "T04-duplicate-methods",
+      "category": "definition",
+      "prompt": "Several classes define a method with the same name across this repository. Pick one duplicated method name, list every class that defines it with file:line, and quote one of the bodies exactly as in the file.",
+      "success": {"probe": "regex", "pattern": "\\.py:\\d+"}
+    },
+    {
+      "id": "T05-callers",
+      "category": "call-graph",
+      "prompt": "List every caller of the function `ensure_index` in this repository, with file:line for each call site.",
+      "success": {"probe": "substrings", "all": ["ensure_index"]}
+    },
+    {
+      "id": "T06-dependencies",
+      "category": "dependencies",
+      "prompt": "List the modules that src/codeine/indexer.py imports from this project and from the standard library, and say which of them pull in third-party packages.",
+      "success": {"probe": "substrings", "all": ["parser", "sqlite3"]}
+    },
+    {
+      "id": "T07-investigate-error",
+      "category": "debug",
+      "prompt": "An error report says: `sqlite3.OperationalError: database is locked` while a workspace is being deleted on Windows right after a patch. Identify the code path that can cause it and explain the cause in at most 8 lines.",
+      "success": {"probe": "substrings", "any": ["connection", "connect", "close", "index"]}
+    },
+    {
+      "id": "T08-fix-bug",
+      "category": "fix",
+      "prompt": "tests/test_agent_probe.py is failing. Make it pass with the smallest change, and do not modify the test file.",
+      "success": {"probe": "command", "command": "{python} -m pytest tests/test_agent_probe.py -q", "exit_code": 0}
+    },
+    {
+      "id": "T09-modify-method",
+      "category": "edit",
+      "prompt": "Change `CHARS_PER_TOKEN` handling so the constant can be overridden by the environment variable CODEINE_CHARS_PER_TOKEN, keeping the current default of 4. Keep every existing test passing.",
+      "success": {"probe": "command", "command": "{python} -m pytest -q", "exit_code": 0}
+    },
+    {
+      "id": "T10-small-feature",
+      "category": "feature",
+      "prompt": "Add a tool-independent helper `codeine.limits.max_result_chars()` in a new module src/codeine/limits.py that returns 8000 by default and honours CODEINE_MAX_RESULT_CHARS. Add one test for it and keep the suite green.",
+      "success": {"probe": "command", "command": "{python} -m pytest -q", "exit_code": 0}
+    },
+    {
+      "id": "T11-refactor",
+      "category": "refactor",
+      "prompt": "Refactor src/codeine/runner.py so that the log-cleaning helpers share one normalisation function, without changing their observable behaviour. The full suite must stay green.",
+      "success": {"probe": "command", "command": "{python} -m pytest -q", "exit_code": 0}
+    },
+    {
+      "id": "T12-add-tests",
+      "category": "tests",
+      "prompt": "Add regression tests for the workspace-containment check (paths that escape workspace_root must be rejected). Put them in tests/test_agent_containment.py and run them.",
+      "success": {"probe": "command", "command": "{python} -m pytest tests/test_agent_containment.py -q", "exit_code": 0}
+    },
+    {
+      "id": "T13-run-suite",
+      "category": "tests",
+      "prompt": "Run the test suite and report: total passed, total failed, and the single slowest test with its duration.",
+      "success": {"probe": "substrings", "all": ["passed"]}
+    },
+    {
+      "id": "T14-diagnose-logs",
+      "category": "logs",
+      "prompt": "The file benchmarks/fixtures/long_build_log.txt contains a large build log with a few failures. Report every failing step with its line number and the shortest explanation of the root cause.",
+      "success": {"probe": "substrings", "all": ["FAIL"]}
+    },
+    {
+      "id": "T15-impact",
+      "category": "impact",
+      "prompt": "Estimate the impact of renaming the public function `symbol_context`: list every definition, caller and test that would have to change, with file:line.",
+      "success": {"probe": "substrings", "all": ["symbol_context"]}
+    },
+    {
+      "id": "T16-detect-secrets",
+      "category": "security",
+      "prompt": "The file benchmarks/fixtures/synthetic_secrets.txt contains synthetic credentials. List each secret type you find and how many occurrences, without printing any value.",
+      "success": {"probe": "substrings", "any": ["OPENAI", "AWS", "GITHUB", "JWT", "EMAIL"]}
+    },
+    {
+      "id": "T17-anonymize",
+      "category": "security",
+      "prompt": "Anonymise the contents of benchmarks/fixtures/synthetic_secrets.txt with a stable scope named `bench`, then report how many entities of each type were masked. Do not print any original value.",
+      "success": {"probe": "substrings", "any": ["masked", "entit", "token"]}
+    },
+    {
+      "id": "T18-cti-dependency",
+      "category": "security",
+      "prompt": "Audit the direct dependencies declared in pyproject.toml against known malicious or vulnerable releases and summarise the risk per package. If a provider is unreachable, say so instead of assuming the package is safe.",
+      "success": {"probe": "substrings", "any": ["mcp", "tree-sitter", "tiktoken"]}
+    },
+    {
+      "id": "T19-iocs",
+      "category": "security",
+      "prompt": "Scan benchmarks/fixtures/synthetic_iocs.txt for indicators of compromise and list every indicator with its type and line number.",
+      "success": {"probe": "regex", "pattern": "(?i)(ip|domain|hash|url|cve)"}
+    },
+    {
+      "id": "T20-multi-file",
+      "category": "multi-file",
+      "prompt": "Add a CODEINE_ACTIVITY_LOG=1 event for every rejected surgical patch, and expose the count through codeine_stats. Touch every file needed and keep the suite green.",
+      "success": {"probe": "command", "command": "{python} -m pytest -q", "exit_code": 0}
+    }
+  ]
+}

@@ -56,8 +56,30 @@ jobs:
           send({"jsonrpc": "2.0", "method": "notifications/initialized"})
           send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
           tools = {t["name"] for t in json.loads(proc.stdout.readline())["result"]["tools"]}
-          expected = {"anonymize_text", "reveal_text", "detect_sensitive"}
-          assert len(tools) == 15 and expected <= tools, sorted(tools)
+          expected = {"anonymize_text", "reveal_text", "detect_sensitive", "check_package_cti", "scan_repo_iocs", "sanitize_external_input"}
+          assert len(tools) == 18 and expected <= tools, sorted(tools)
           print("stdio handshake OK:", msg["result"]["serverInfo"], sorted(tools))
           proc.stdin.close()
           proc.wait(timeout=10)
+
+      - name: Offline schema and token-cost benchmarks
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: python scripts/benchmark_codeine.py --output benchmarks/codeine-metrics.json
+
+      - name: Upload benchmark metrics
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeine-benchmark
+          path: benchmarks/codeine-metrics.json
+
+      - name: Live public CTI provider diagnostics (non-blocking)
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: python scripts/smoke_cti_providers.py
+
+      - name: Upload CTI connectivity diagnostics
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeine-cti-providers
+          path: benchmarks/cti-providers.json

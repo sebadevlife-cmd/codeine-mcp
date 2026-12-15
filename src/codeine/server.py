@@ -22,9 +22,12 @@ import re
 import time
 from pathlib import Path
 
-from mcp.server.fastmcp import FastMCP
+from .hud import GuardedMCP, active_tracker, baseline, note
+from .guard import ast_security_guard
+from .outbound import restore_patch
+from .packages import manifest_warning, preflight
 
-from . import connectors, indexer, parser, runner
+from . import __version__, connectors, indexer, parser, runner
 
 # --------------------------------------------------------------------------
 # Token accounting (always on, in memory) + opt-in activity log
@@ -46,12 +49,12 @@ CHARS_PER_TOKEN = 4
 _STATS: dict[str, dict[str, int]] = collections.defaultdict(
     lambda: {"calls": 0, "out_chars": 0, "baseline_chars": 0})
 _SESSION_START = time.time()
-_baseline = {"chars": 0}
+
 
 
 def _note_baseline(chars: int) -> None:
     """Record what the call would have cost without Codeine (in chars)."""
-    _baseline["chars"] += max(0, int(chars))
+    baseline.set(baseline.get() + max(0, int(chars)))
 
 
 def _log_enabled() -> bool:
@@ -79,7 +82,7 @@ def _write_log(line: str) -> None:
         pass
 
 
-mcp = FastMCP(
+mcp = GuardedMCP(
     "codeine",
     instructions=(
         "Codeine: token-efficient code intelligence. Prefer it over reading "
@@ -89,6 +92,9 @@ mcp = FastMCP(
         "run builds/tests with run_pruned_command. Line numbers are 1-based."
     ),
 )
+# The low-level server answers `initialize`: without this line the client sees
+# the mcp library version instead of Codeine's own.
+mcp._mcp_server.version = __version__
 
 _orig_tool = mcp.tool
 
@@ -100,7 +106,7 @@ def _tool_with_logging(*dargs, **dkwargs):
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
             tool_name = fn.__name__
-            _baseline["chars"] = 0
+            baseline.set(0)
             start = time.time()
             try:
                 res = fn(*args, **kwargs)
@@ -111,11 +117,12 @@ def _tool_with_logging(*dargs, **dkwargs):
                 raise
             dur = time.time() - start
             chars_out = len(res) if isinstance(res, str) else 0
-            base = _baseline["chars"]
-            stat = _STATS[tool_name]
-            stat["calls"] += 1
-            stat["out_chars"] += chars_out
-            stat["baseline_chars"] += max(base, chars_out) if base else chars_out
+            base = baseline.get()
+            if active_tracker.get() is None:
+                stat = _STATS[tool_name]
+                stat["calls"] += 1
+                stat["out_chars"] += chars_out
+                stat["baseline_chars"] += max(base, chars_out) if base else chars_out
             if _log_enabled():
                 ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 try:
@@ -200,6 +207,23 @@ def _definitions(root: Path, symbol_name: str, file_path: str | None) -> list[di
         want = Path(file_path).as_posix().removeprefix("./")
         defs = [d for d in defs
                 if d["file_path"] == want or d["file_path"].endswith(f"/{want}")]
+    if "." in symbol_name and defs:
+        # The SQLite index stores bare names. Resolve the requested container
+        # through Tree-sitter rather than accidentally reading A.method when
+        # the caller explicitly asked for B.method.
+        targets = {}
+        qualified = []
+        for definition in defs:
+            rel = definition["file_path"]
+            if rel not in targets:
+                path = root / rel
+                lang = parser.lang_for_path(path)
+                targets[rel] = (_find_symbol_node(_read_text(path), lang, symbol_name)
+                                if lang else None)
+            node = targets[rel]
+            if node is not None and definition["start_line"] == node.start_point[0] + 1:
+                qualified.append(definition)
+        defs = qualified
     return defs
 
 
@@ -381,6 +405,8 @@ def _iter_text_files(root: Path, glob: str):
             continue
         for entry in entries:
             try:
+                if entry.is_symlink():
+                    continue
                 if entry.is_dir():
                     if entry.name not in indexer.IGNORED_DIRS:
                         stack.append(entry)
@@ -499,7 +525,11 @@ def read_lines(file_path: str, start: int = 1, end: int = 0,
     `L<n>:` prefixed, max 300 lines. end=0 -> start+99."""
     try:
         root, abs_file = _resolve(workspace_root, file_path)
-        lines = _read_text(abs_file).splitlines()
+        source = _read_text(abs_file)
+        _note_baseline(len(source))
+        warning = manifest_warning(abs_file)
+        suffix = "\n" + warning if warning else ""
+        lines = source.splitlines()
         if not lines:
             return f"[{file_path}] (empty file)"
         lo = max(1, start)
@@ -508,7 +538,7 @@ def read_lines(file_path: str, start: int = 1, end: int = 0,
         if lo > len(lines):
             return f"[{file_path}] has only {len(lines)} lines."
         more = f" (file has {len(lines)} lines)" if hi < len(lines) or lo > 1 else ""
-        return f"[{_rel(root, abs_file)}:{lo}-{hi}]{more}\n{_numbered(lines, lo, hi)}"
+        return f"[{_rel(root, abs_file)}:{lo}-{hi}]{more}\n{_numbered(lines, lo, hi)}{suffix}"
     except ValueError as exc:
         return f"[ERROR] {exc}"
     except OSError as exc:
@@ -700,7 +730,8 @@ def _outer_node(node):
 @mcp.tool()
 def surgical_patch(file_path: str, symbol_name: str, new_code: str,
                    workspace_root: str = ".", position: str = "replace",
-                   expected_hash: str = "", check_command: str = "") -> str:
+                   expected_hash: str = "", check_command: str = "",
+                   acknowledge_risk: bool = False) -> str:
     """Edit one symbol (`func` or `Class.method`). position: replace |
     before | after (insert new_code); replace with empty new_code deletes;
     symbol_name="" + after appends to file. Tree-sitter validates first:
@@ -714,15 +745,24 @@ def surgical_patch(file_path: str, symbol_name: str, new_code: str,
         if position not in ("replace", "before", "after"):
             return "[ERROR] position must be replace, before or after"
 
-        source = _read_text(abs_file) if abs_file.exists() else ""
+        original_bytes = abs_file.read_bytes() if abs_file.exists() else b""
+        try:
+            source = original_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            return ("[REJECTED - no changes written] file is not valid UTF-8 "
+                    f"(byte {exc.start}): convert it to UTF-8 first.")
+        _note_baseline(len(source))
         src_lines = source.splitlines()
+        if "<REDACTED_" in new_code and (position != "replace" or not symbol_name):
+            return "[REJECTED] Secret references require in-place replacement"
         new_lines = new_code.rstrip("\n").splitlines() if new_code.strip() else []
 
         if not symbol_name:
             if position != "after" or not new_lines:
                 return "[ERROR] symbol_name is required (or use position='after' to append)"
             sep = [""] if src_lines and src_lines[-1].strip() else []
-            patched_lines = src_lines + sep + new_lines
+            edit_start = edit_end = len(src_lines)
+            replacement = sep + new_lines
             where, action = len(src_lines) + len(sep) + 1, "appended"
         else:
             target = _find_symbol_node(source, lang, symbol_name)
@@ -735,42 +775,74 @@ def surgical_patch(file_path: str, symbol_name: str, new_code: str,
                 if current != expected_hash.lstrip("#"):
                     return (f"[REJECTED - stale] '{symbol_name}' changed since it was "
                             f"read (hash now #{current}). Re-read it, then patch.")
+            if "<REDACTED_" in new_code:
+                new_code = restore_patch(new_code, "\n".join(src_lines[s_idx:e_idx+1]))
+                new_lines = new_code.rstrip("\n").splitlines()
             outer = _outer_node(target)
             o_s, o_e = outer.start_point[0], outer.end_point[0]
             if position == "replace" and new_lines:
-                patched_lines = src_lines[:s_idx] + new_lines + src_lines[e_idx + 1:]
+                edit_start, edit_end = s_idx, e_idx + 1
+                replacement = new_lines
                 where, action = s_idx + 1, "replaced"
             elif position == "replace":
-                before, after = src_lines[:o_s], src_lines[o_e + 1:]
-                while before and after and not before[-1].strip() and not after[0].strip():
-                    after = after[1:]  # do not leave a double gap behind
-                patched_lines = before + after
+                edit_start, edit_end = o_s, o_e + 1
+                while (edit_start > 0 and edit_end < len(src_lines)
+                       and not src_lines[edit_start - 1].strip()
+                       and not src_lines[edit_end].strip()):
+                    edit_end += 1  # do not leave a double gap behind
+                replacement = []
                 where, action = o_s + 1, "deleted"
             elif not new_lines:
                 return "[ERROR] new_code is empty: nothing to insert"
             elif position == "before":
-                patched_lines = src_lines[:o_s] + new_lines + [""] + src_lines[o_s:]
+                edit_start = edit_end = o_s
+                replacement = new_lines + [""]
                 where, action = o_s + 1, "inserted before"
             else:
-                patched_lines = src_lines[:o_e + 1] + [""] + new_lines + src_lines[o_e + 1:]
+                edit_start = edit_end = o_e + 1
+                replacement = [""] + new_lines
                 where, action = o_e + 3, "inserted after"
 
-        patched = "\n".join(patched_lines) + ("\n" if source.endswith("\n") or not source else "")
+        # Linear splice: untouched lines retain their exact CRLF/LF bytes.
+        # Avoid whole-file diffs (quadratic on large files with repeated lines).
+        originals = source.splitlines(keepends=True)
+        default_newline = ("\r\n" if source.count("\r\n") * 2 > source.count("\n")
+                           else "\n")
+        head = "".join(originals[:edit_start])
+        tail = "".join(originals[edit_end:])
+        body = default_newline.join(replacement)
+        if body:
+            if head and not head.endswith(("\r", "\n")):
+                head += default_newline
+            if tail or not source or source.endswith(("\r", "\n")):
+                body += default_newline
+        elif head and tail and not head.endswith(("\r", "\n")):
+            head += default_newline
+        patched = head + body + tail
         ok, err = parser.validate_syntax(patched, lang)
         if not ok:
             return f"[REJECTED - no changes written] Tree-sitter says:\n  {err}"
 
-        # Forced UTF-8, newline="" keeps the original line endings untouched.
-        abs_file.write_text(patched, encoding="utf-8", newline="")
+        if check_command and (msg := preflight(check_command, root)):
+            return "[REJECTED] " + msg
+        risk = ast_security_guard(source, patched, lang)
+        if risk:
+            note("detected" if acknowledge_risk else "blocked")
+            if not acknowledge_risk:
+                return risk
+
+        # Binary write avoids universal-newline conversions on Windows.
+        abs_file.write_bytes(patched.encode("utf-8"))
         rel = _rel(root, abs_file)
-        indexer.reindex_file(indexer.connect(root), root, rel)
+        indexer.reindex(root, rel)
         new_hash = block_hash(new_lines) if new_lines else ""
         subject = f" symbol '{symbol_name}'" if symbol_name else ""
         msg = (f"[PATCHED] {rel}:{where} {action}{subject} "
                f"({len(new_lines)} new lines). Syntax OK, index updated."
                + (f" #{new_hash}" if new_hash and action == "replaced" else ""))
         if check_command:
-            check, _ = runner.run_pruned_raw(check_command, str(root), 120)
+            check, raw_chars = runner.run_pruned_raw(check_command, str(root), 120)
+            _note_baseline(raw_chars)
             msg += "\n[check]\n" + check
         return msg
     except ValueError as exc:
@@ -791,6 +863,8 @@ def run_pruned_command(command: str, workspace_root: str = ".",
     """Run a shell command (tests/build/lint) with cleaned, pruned output:
     ANSI and third-party stack frames removed, repeats folded; success ->
     summary + last `tail` lines; failure -> head + error lines + tail."""
+    if msg := preflight(command, _abs(workspace_root)):
+        return "[BLOCKED] " + msg
     text, raw_chars = runner.run_pruned_raw(command, str(_abs(workspace_root)),
                                             timeout, tail)
     _note_baseline(raw_chars)
@@ -810,6 +884,8 @@ def inspect_external_schema(service: str, target: str = "",
 @mcp.tool()
 def codeine_stats() -> str:
     """Token savings of this session per tool (estimated, chars/4)."""
+    if tracker := active_tracker.get():
+        return tracker.report()
     if not _STATS:
         return "[codeine stats] no tool calls yet."
     mins = (time.time() - _SESSION_START) / 60

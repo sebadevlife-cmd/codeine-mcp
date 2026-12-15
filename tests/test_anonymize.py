@@ -176,6 +176,65 @@ def test_detector_negatives(text):
     assert types_in(text) == [], text
 
 
+
+@pytest.mark.parametrize(
+    "text, name",
+    [
+        ("Contacto: María José de la Torre, maria@acme.es", "María José de la Torre"),
+        ("Nombre: Ana de los Ríos", "Ana de los Ríos"),
+        ("Titular: Pedro de las Heras Gil", "Pedro de las Heras Gil"),
+        ("Sr. Martín van der Berg firmó", "Martín van der Berg"),
+        ("Solicitante: João dos Santos", "João dos Santos"),
+    ],
+)
+def test_person_span_covers_surname_particles(text, name):
+    spans = [text[e.start:e.end] for e in core.detect(text) if e.type == "PERSON"]
+    assert spans == [name]
+    assert name.split()[-1] not in core.anonymize(text).text
+
+
+def test_person_does_not_consume_next_line():
+    text = "Nombre: Lucía López\nEmpresa: Acme Soluciones S.L."
+    entities = [(e.type, text[e.start:e.end]) for e in core.detect(text)]
+    assert ("PERSON", "Lucía López") in entities
+    assert ("COMPANY", "Acme Soluciones S.L.") in entities
+    assert not any("\n" in value for kind, value in entities if kind == "PERSON")
+
+
+@pytest.mark.parametrize("value", ["ana.25@correo.net", "juan@example.com"])
+def test_email_before_sentence_period(value):
+    text = f"Escribí a {value}."
+    assert [(e.type, text[e.start:e.end]) for e in core.detect(text) if e.type == "EMAIL"] == [
+        ("EMAIL", value)
+    ]
+
+
+@pytest.mark.parametrize("number", ["91 726 90 17", "+34 91 726 90 17"])
+def test_fixed_line_grouped_2_3_2_2(number):
+    text = "Llamadle al " + number
+    assert [(e.type, text[e.start:e.end]) for e in core.detect(text) if e.type == "PHONE"] == [
+        ("PHONE", number)
+    ]
+
+
+@pytest.mark.parametrize("text, value", [
+    ("DB_PASSWORD=JgpixW0BfWtNaw!", "JgpixW0BfWtNaw!"),
+    ("POSTGRES_PASSWORD: s3cr3tValue", "s3cr3tValue"),
+    ("MYSQL_ROOT_PASSWORD=abcdef123", "abcdef123"),
+])
+def test_prefixed_secret_variables(text, value):
+    assert ("SECRET", value) in [(e.type, text[e.start:e.end]) for e in core.detect(text)]
+
+
+@pytest.mark.parametrize("text", [
+    "stock 600 123 unidades",
+    "password = getenv('DB_PASS')",
+    "token = os.environ['API_TOKEN']",
+])
+def test_new_detector_negatives(text):
+    assert not core.detect(text)
+
+
 def test_entity_offsets_point_at_original_text():
     text = "👋👩‍💻 correo: juan@example.com — fin"
     entity = core.detect(text)[0]
@@ -334,7 +393,7 @@ def test_app_main_exposes_all_tools_and_the_usage_rule(monkeypatch):
     app.main()
     assert launched == [True]
     names = {tool.name for tool in asyncio.run(server.mcp.list_tools())}
-    assert len(names) == 15
+    assert len(names) == 18
     assert {"anonymize_text", "reveal_text", "detect_sensitive"} <= names
     assert "get_file_skeleton" in names
     assert "anonymize_text" in (server.mcp.instructions or "")

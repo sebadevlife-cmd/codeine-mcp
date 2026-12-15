@@ -1,0 +1,107 @@
+{
+  "python": "3.14.3",
+  "platform": "Windows-11-10.0.26100-SP0",
+  "type": "offline_microbenchmark",
+  "scope": "synthetic AST search/read, log pruning, MCP schema",
+  "limitations": [
+    "No LLM or agent used; total task token use and KV-cache hit rate are unknown.",
+    "Raw source and log size are reference proxies, not controlled baselines.",
+    "No live CTI provider access or Windows client installation measured."
+  ],
+  "schemas": {
+    "registered_tools": 18,
+    "old_tool_count": 15,
+    "all_18_schema_tokens": 2146,
+    "legacy_15_schema_tokens": 1887,
+    "incremental_schema_tokens": 259,
+    "note": "complete JSON schemas; no agent prompt caching measured"
+  },
+  "cases": [
+    {
+      "task": "repo_map",
+      "runs": 15,
+      "median_ms": 57.906,
+      "p95_ms": 63.734,
+      "min_ms": 54.286,
+      "p99_note": "not reported: fewer than 100 samples",
+      "raw_reference_tokens": 28880,
+      "tool_result_tokens": 1847,
+      "reference_reduction_pct": 93.6,
+      "reference_note": "raw context proxy, not identical task or model cost"
+    },
+    {
+      "task": "search_symbols",
+      "runs": 15,
+      "median_ms": 37.053,
+      "p95_ms": 43.474,
+      "min_ms": 35.201,
+      "p99_note": "not reported: fewer than 100 samples",
+      "raw_reference_tokens": 28880,
+      "tool_result_tokens": 40,
+      "reference_reduction_pct": 99.9,
+      "reference_note": "raw context proxy, not identical task or model cost"
+    },
+    {
+      "task": "read_symbol",
+      "runs": 15,
+      "median_ms": 39.76,
+      "p95_ms": 57.685,
+      "min_ms": 35.426,
+      "p99_note": "not reported: fewer than 100 samples",
+      "raw_reference_tokens": 361,
+      "tool_result_tokens": 48,
+      "reference_reduction_pct": 86.7,
+      "reference_note": "raw context proxy, not identical task or model cost"
+    },
+    {
+      "task": "search_text",
+      "runs": 15,
+      "median_ms": 35.985,
+      "p95_ms": 40.069,
+      "min_ms": 33.605,
+      "p99_note": "not reported: fewer than 100 samples",
+      "raw_reference_tokens": 28880,
+      "tool_result_tokens": 41,
+      "reference_reduction_pct": 99.9,
+      "reference_note": "raw context proxy, not identical task or model cost"
+    },
+    {
+      "task": "surgical_patch",
+      "runs": 15,
+      "median_ms": 32.64,
+      "p95_ms": 38.437,
+      "min_ms": 28.693,
+      "p99_note": "not reported: fewer than 100 samples",
+      "raw_reference_tokens": 1208,
+      "tool_result_tokens": 29,
+      "reference_reduction_pct": 97.6,
+      "reference_note": "raw context proxy, not identical task or model cost"
+    },
+    {
+      "task": "log_pruning",
+      "runs": 15,
+      "median_ms": 8.27,
+      "p95_ms": 9.072,
+      "min_ms": 7.213,
+      "p99_note": "not reported: fewer than 100 samples",
+      "raw_reference_tokens": 7209,
+      "tool_result_tokens": 142,
+      "reference_reduction_pct": 98.0,
+      "reference_note": "raw context proxy, not identical task or model cost"
+    }
+  ],
+  "cold_index_ms": 421.721,
+  "indexed_symbols": 1040,
+  "warm_index_median_ms": 32.824,
+  "warm_index_p95_ms": 34.813,
+  "cold_index_runs": 1,
+  "click_fixture": {
+    "status": "ok",
+    "click_version": "8.5.0",
+    "indexed_symbols": 667,
+    "cold_index_ms": 681.925,
+    "candidate_invoke_callers": 14,
+    "qualified_read_tokens": 883,
+    "note": "caller candidates, not verified ground truth of Claude's prior click run"
+  }
+}

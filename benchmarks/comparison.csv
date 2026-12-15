@@ -1,0 +1,10 @@
+task,config,success,wall_s,input_tokens,cached_input_tokens,uncached_input_tokens,output_tokens,reasoning_tokens,total_tokens,mcp_tool_calls,model_turns
+T01-architecture,control,True,39.62,86380,69646,16734,704,0,87084,,6
+T01-architecture,full,True,61.27,156688,146692,9996,904,169,157592,6,13
+T01-architecture,legacy,True,58.47,185399,174965,10434,900,156,186299,6,14
+T03-find-definition,control,True,23.03,75456,59957,15499,380,0,75836,,4
+T03-find-definition,full,True,28.17,83731,77368,6363,429,0,84160,6,6
+T03-find-definition,legacy,True,36.02,108184,98801,9383,483,0,108667,8,7
+T06-dependencies,control,True,25.72,53496,48330,5166,485,0,53981,,4
+T06-dependencies,full,True,61.36,149169,142109,7060,985,0,150154,6,10
+T06-dependencies,legacy,True,60.2,145025,135693,9332,784,167,145809,4,12

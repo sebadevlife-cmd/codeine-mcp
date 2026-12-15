@@ -1,0 +1,116 @@
+{
+  "config": "full",
+  "summary": {
+    "config": "full",
+    "runs": 3,
+    "solved": 3,
+    "success_rate": 1.0,
+    "median_wall_s": 61.27,
+    "p95_wall_s": 61.27,
+    "median_input_tokens": 149169,
+    "median_cached_input_tokens": 142109,
+    "median_uncached_input_tokens": 7060,
+    "median_output_tokens": 904,
+    "median_reasoning_tokens": 0,
+    "median_total_tokens": 150154,
+    "median_mcp_tool_calls": 6,
+    "median_model_turns": 10,
+    "cache_ratio": 0.94,
+    "cost_usd": "unavailable",
+    "cost_note": "ChatGPT plan, not per-token billing; apply your own rates to the token columns."
+  },
+  "runs": [
+    {
+      "config": "full",
+      "task": "T01-architecture",
+      "category": "comprehension",
+      "replicate": 1,
+      "model": "client default (reported in the session log)",
+      "prompt": "Describe the architecture of this repository in at most 15 lines: the main modules, their responsibilities and how data flows between them. Name each file you describe.",
+      "exit_code": 0,
+      "answer_chars": 1389,
+      "answer_head": "Codeine is a Python MCP server that provides token-efficient code intelligence, editing and security tools. All core modules live in `src/codeine/`.\n\n- `app.py` registers additional tools and starts the server.\n- `server.py` handles MCP requests over stdio and orchestrates repository queries, edits and commands.\n- `parser.py` uses Tree-sitter to extract symbols, imports and calls, generate skeletons and validate syntax.\n- `indexer.py` incrementally stores parsed metadata in SQLite for symbol searches, repository maps and caller lookups.\n- `guard.py` checks proposed code edits for security risks before writing.\n- `runner.py` executes commands and compresses output into concise diagnostics.\n- `connectors.py` inspects external infrastructure and returns summarized information.\n- `packages.py`, `iocs.py` and `cti_store.py` provide dependency checks, repository threat scanning and intelligence storage.\n- `anonymize.py`, `anonymize_mcp.py` and `anonymize_cli.py` implement reversible pseudonymization and its MCP and CLI interfaces.\n- `outbound.py` sanitizes external input, protects outgoing context and restores anonymized patch content.\n- `hud.py` wraps MCP responses with output protectio",
+      "stdout_tail": null,
+      "stderr_tail": "Reading additional input from stdin. Close stdin to start the turn.\n",
+      "wall_s": 61.27,
+      "input_tokens": 156688,
+      "cached_input_tokens": 146692,
+      "output_tokens": 904,
+      "reasoning_output_tokens": 169,
+      "total_tokens": 157592,
+      "mcp_tool_calls": 6,
+      "mcp_tools": {
+        "repo_map": 2,
+        "read_lines": 2,
+        "search_text": 2
+      },
+      "model_turns": 13,
+      "success": {
+        "passed": true,
+        "detail": "all=True any=True"
+      }
+    },
+    {
+      "config": "full",
+      "task": "T03-find-definition",
+      "category": "definition",
+      "replicate": 1,
+      "model": "client default (reported in the session log)",
+      "prompt": "Find the definition of the function that prunes a successful command log (the success-path summary). Give file:line, its signature and its callers.",
+      "exit_code": 0,
+      "answer_chars": 449,
+      "answer_head": "**Definition** — `src/codeine/runner.py:198–211`\n\n```python\ndef summarize_success(lines: list[str], tail_n: int = _SUCCESS_TAIL) -> list[str]:\n```\n\n**Direct callers**\n\n| Caller | Call site |\n|---|---|\n| `run_pruned_raw()` | `src/codeine/runner.py:246` |\n| `run()` (via lambda) | `scripts/benchmark_codeine.py:165` |\n\nThe function retains up to five earlier summary lines and the last `tail_n` lines, inserting an omission marker for discarded lines.",
+      "stdout_tail": null,
+      "stderr_tail": "Reading additional input from stdin. Close stdin to start the turn.\n",
+      "wall_s": 28.17,
+      "input_tokens": 83731,
+      "cached_input_tokens": 77368,
+      "output_tokens": 429,
+      "reasoning_output_tokens": 0,
+      "total_tokens": 84160,
+      "mcp_tool_calls": 6,
+      "mcp_tools": {
+        "repo_map": 2,
+        "read_symbol": 1,
+        "search_symbols": 1,
+        "search_text": 1,
+        "symbol_context": 1
+      },
+      "model_turns": 6,
+      "success": {
+        "passed": true,
+        "detail": "regex='runner\\\\.py:\\\\d+' found=True"
+      }
+    },
+    {
+      "config": "full",
+      "task": "T06-dependencies",
+      "category": "dependencies",
+      "replicate": 1,
+      "model": "client default (reported in the session log)",
+      "prompt": "List the modules that src/codeine/indexer.py imports from this project and from the standard library, and say which of them pull in third-party packages.",
+      "exit_code": 0,
+      "answer_chars": 988,
+      "answer_head": "[`src/codeine/indexer.py`](src/codeine/indexer.py#L21-L30) has seven direct module imports.\n\n| Module | Origin | Pulls in third-party packages? |\n|---|---|---|\n| `__future__` | Standard library | No |\n| `hashlib` | Standard library | No |\n| `json` | Standard library | No |\n| `sqlite3` | Standard library | No |\n| `pathlib` | Standard library | No |\n| `re` | Standard library | No |\n| `codeine.parser` (`.parser`) | Project | Yes |\n\n**Third-party dependency chain**\n\n```text\ncodeine.indexer\n└── codeine.parser\n    └── tree-sitter-language-pack\n        └── tree-sitter\n```\n\nThe indexer imports `extract_imports`, `extract_symbols`, and `lang_for_path` from `.parser`, which imports `get_parser` from `tree_sitter_language_pack` at [parser.py:15](src/codeine/parser.py#L15).\n\nBoth third-party packages are declared in [pyproject.toml:28–29](pyproject.toml#L28-L29).\n\n**Bottom line:** `indexer.py` has no direct third-party imports. Its only third-party dependency path is through `.parser`.",
+      "stdout_tail": null,
+      "stderr_tail": "Reading additional input from stdin. Close stdin to start the turn.\n",
+      "wall_s": 61.36,
+      "input_tokens": 149169,
+      "cached_input_tokens": 142109,
+      "output_tokens": 985,
+      "reasoning_output_tokens": 0,
+      "total_tokens": 150154,
+      "mcp_tool_calls": 6,
+      "mcp_tools": {
+        "read_lines": 2,
+        "repo_map": 2,
+        "search_text": 2
+      },
+      "model_turns": 10,
+      "success": {
+        "passed": true,
+        "detail": "all=True any=True"
+      }
+    }
+  ]
+}
