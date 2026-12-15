@@ -118,6 +118,12 @@ def _iter_source_files(root: Path) -> list[Path]:
             continue  # permission errors etc. - never crash the indexer
         for entry in entries:
             try:
+                # A link can point outside the workspace: indexing it would
+                # leak signatures from anywhere on the machine.
+                if entry.is_symlink() or (
+                    hasattr(entry, "is_junction") and entry.is_junction()
+                ):
+                    continue
                 if entry.is_dir():
                     if entry.name not in IGNORED_DIRS:
                         stack.append(entry)
@@ -242,6 +248,20 @@ def ensure_index(root: str | Path) -> dict:
 
         (total,) = conn.execute("SELECT COUNT(*) FROM symbols").fetchone()
         return {"indexed": indexed, "removed": removed, "symbols": total}
+    finally:
+        conn.close()
+
+
+def reindex(root: str | Path, file_path: str) -> dict:
+    """Re-index one file with an owned connection.
+
+    `connect()` handles are per call: on Windows a connection left open keeps
+    index.db locked and blocks workspace cleanup, so callers use this instead
+    of passing `connect(root)` straight into `reindex_file`.
+    """
+    conn = connect(root)
+    try:
+        return reindex_file(conn, root, file_path)
     finally:
         conn.close()
 

@@ -91,4 +91,8 @@ def scan_repo_iocs(workspace_root: str = ".") -> str:
                     return "\n".join(output)
     if not blocked:
         note("unknown")
+        if not output:
+            # Empty output reads as "clean". Say that coverage is partial instead.
+            return ("[IOC] no local indicators loaded: coverage is partial. "
+                    "Load a list with codeine-setup --blocklist PATH")
     return "\n".join(output)

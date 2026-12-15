@@ -215,3 +215,10 @@ def test_ioc_ip(tmp_path):
     (tmp_path / "test.txt").write_text("8.8.8.8\n2001:4860:4860::8888\n127.0.0.1")
     out = scan_repo_iocs(str(tmp_path))
     assert out.count("example") == 2 and "127.0.0.1" not in out
+
+
+def test_ioc_scan_says_when_coverage_is_partial(tmp_path):
+    """No blocklist must not look like a clean repository."""
+    (tmp_path / "app.py").write_text("HOST = '203.0.113.9'\n", encoding="utf-8")
+    out = scan_repo_iocs(str(tmp_path))
+    assert "partial" in out.lower()

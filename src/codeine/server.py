@@ -27,7 +27,7 @@ from .guard import ast_security_guard
 from .outbound import restore_patch
 from .packages import manifest_warning, preflight
 
-from . import connectors, indexer, parser, runner
+from . import __version__, connectors, indexer, parser, runner
 
 # --------------------------------------------------------------------------
 # Token accounting (always on, in memory) + opt-in activity log
@@ -92,6 +92,9 @@ mcp = GuardedMCP(
         "run builds/tests with run_pruned_command. Line numbers are 1-based."
     ),
 )
+# The low-level server answers `initialize`: without this line the client sees
+# the mcp library version instead of Codeine's own.
+mcp._mcp_server.version = __version__
 
 _orig_tool = mcp.tool
 
@@ -831,7 +834,7 @@ def surgical_patch(file_path: str, symbol_name: str, new_code: str,
         # Binary write avoids universal-newline conversions on Windows.
         abs_file.write_bytes(patched.encode("utf-8"))
         rel = _rel(root, abs_file)
-        indexer.reindex_file(indexer.connect(root), root, rel)
+        indexer.reindex(root, rel)
         new_hash = block_hash(new_lines) if new_lines else ""
         subject = f" symbol '{symbol_name}'" if symbol_name else ""
         msg = (f"[PATCHED] {rel}:{where} {action}{subject} "

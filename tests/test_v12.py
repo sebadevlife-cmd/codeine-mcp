@@ -346,3 +346,44 @@ def test_call_site_after_first_32_is_indexed(tmp_path):
     )
     indexer.ensure_index(tmp_path)
     assert any(row["name"] == "runner" for row in indexer.find_callers(tmp_path, "late"))
+
+
+def test_patch_releases_index_handle(tmp_path):
+    """Windows: a patched workspace must stay deletable (no leaked index.db)."""
+    import shutil
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "mod.py").write_text("def target():\n    return 0\n", encoding="utf-8")
+    indexer.ensure_index(ws)
+    res = srv.surgical_patch("mod.py", "target", "def target():\n    return 1",
+                             workspace_root=str(ws))
+    assert "[PATCHED]" in res
+    shutil.rmtree(ws)  # PermissionError (WinError 32) if the connection leaked
+
+
+def test_initialize_advertises_codeine_version():
+    from codeine import __version__
+
+    assert srv.mcp._mcp_server.version == __version__
+
+
+def test_index_skips_links_outside_workspace(tmp_path):
+    """A symlink inside the workspace must not index files from outside it."""
+    import os
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.py").write_text("def leaked_secret():\n    return 1\n", encoding="utf-8")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "ok.py").write_text("def fine():\n    return 1\n", encoding="utf-8")
+    try:
+        os.symlink(outside, ws / "link", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not available on this platform")
+
+    indexer.ensure_index(ws)
+    assert not indexer.find_definitions(ws, "leaked_secret")
+    assert indexer.find_definitions(ws, "fine")
+    assert "leaked_secret" not in srv.repo_map(str(ws))
