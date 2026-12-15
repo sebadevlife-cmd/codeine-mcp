@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.metadata as md
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -51,8 +52,15 @@ def main() -> int:
             "executable": sys.executable,
             "implementation": platform.python_implementation(),
         },
+        "codeine": {
+            "import_version": cmd([sys.executable, "-c",
+                                   "import codeine; print(codeine.__version__)"]),
+            "dist_metadata": package("codeine-mcp"),
+            "dist_metadata_note": "the project .venv still reports 1.1.0: its console "
+                                  "script is locked by a running client",
+        },
         "packages": {name: package(name) for name in
-                     ("codeine-mcp", "mcp", "tiktoken", "tree-sitter",
+                     ("mcp", "tiktoken", "tree-sitter",
                       "tree-sitter-language-pack", "cvss", "pytest", "click")},
         "toolchain": {
             "uv": cmd(["uv", "--version"]),
@@ -74,7 +82,8 @@ def main() -> int:
             "global_tool_exists": (Path.home() / ".local/bin/codeine-mcp.exe").exists(),
             "project_venv": str(ROOT / ".venv" / "Scripts" / "codeine-mcp.exe"),
             "project_venv_exists": (ROOT / ".venv" / "Scripts" / "codeine-mcp.exe").exists(),
-            "legacy_venv": str(Path(sys.prefix).parent / "codeine-legacy-venv"),
+            "legacy_venv": str(Path(os.environ.get("TEMP", "")) / "codeine-legacy-venv" / "Scripts" / "codeine-mcp.exe"),
+            "legacy_venv_exists": (Path(os.environ.get("TEMP", "")) / "codeine-legacy-venv" / "Scripts" / "codeine-mcp.exe").exists(),
         },
         "notes": [
             "No GPU; benchmark runs on an Intel i5-6300U (laptop, 2 cores / 4 threads).",

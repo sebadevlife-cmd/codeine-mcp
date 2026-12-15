@@ -64,7 +64,9 @@ def main() -> int:
         by_config[record["config"]].append(record)
 
     for config, group in by_config.items():
-        (BENCH / f"agent-{config}.json").write_text(
+        # The deliverable name for the control arm is agent-baseline.json.
+        name = "baseline" if config == "control" else config
+        (BENCH / f"agent-{name}.json").write_text(
             json.dumps({"config": config, "summary": summarise(group),
                         "runs": sorted(group, key=lambda r: (r["task"], r["replicate"]))},
                        indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
