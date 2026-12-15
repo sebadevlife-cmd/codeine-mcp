@@ -1,7 +1,7 @@
 # 🧬 Codeine — Universal MCP Server for LLM Context Offloading + Reversible Anonymization
 
 [![CI](https://github.com/sebadevlife-cmd/codeine-mcp/actions/workflows/ci.yml/badge.svg)](../../actions)
-[![Tests](https://img.shields.io/badge/tests-238%2F238-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-242%2F242-brightgreen)]()
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)]()
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-green)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)]()
@@ -337,14 +337,16 @@ codeine-mcp (stdio)
 
 The index self-hides: `.codeine/.gitignore` (containing `*`) is created
 automatically. Garbage dirs (`.git node_modules venv .venv __pycache__ dist
-build vendor .next …`) are skipped.
+build vendor .next …`) are skipped, and so are symbolic links and junctions:
+a link can point outside the workspace, so indexing it would leak signatures
+from anywhere on the machine.
 
 ## Development
 
 ```bash
 git clone <repo> && cd codeine-mcp
 pip install -e '.[dev,postgres]'
-pytest            # 238 tests: skeletons, BM25, impact, patch rejection,
+pytest            # 242 tests: skeletons, BM25, impact, patch rejection,
                    # pruning, connectors, cross-OS guarantees, reversible
                    # anonymization (round trip, scopes, detectors, CLI) — all offline
 ```
@@ -368,8 +370,14 @@ reading the corresponding raw source/log reference, `repo_map` returned
 48 instead of 361 (86.7% smaller), and log pruning returned 142 instead
 of 7,209 (98% smaller). Those are **synthetic microbenchmark proxies**,
 not controlled agent runs or measured end-to-end savings, costs or KV-cache
-hits. Live CTI-provider access and Windows client installation require
-separate verification.
+hits.
+
+Measured on Windows 11 / Python 3.14 / `click` 8.5.0 (2026-12-15): warm index
+32.8 ms median (p95 34.8 ms), 667 click symbols in 682 ms cold, all five CTI
+providers reachable. The agent pilot and its honest result — uncached input down
+37 %, total input up 1.81× because the agent took 2× the turns — are in
+[`benchmarks/BENCHMARK_REPORT.md`](benchmarks/BENCHMARK_REPORT.md). Read that
+before quoting any saving.
 
 ## License
 
