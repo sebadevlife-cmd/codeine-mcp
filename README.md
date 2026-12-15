@@ -1,7 +1,7 @@
 # 🧬 Codeine — Universal MCP Server for LLM Context Offloading + Reversible Anonymization
 
 [![CI](https://github.com/sebadevlife-cmd/codeine-mcp/actions/workflows/ci.yml/badge.svg)](../../actions)
-[![Tests](https://img.shields.io/badge/tests-180%2F180-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-183%2F183-brightgreen)]()
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)]()
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-green)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)]()
@@ -296,7 +296,9 @@ build vendor .next …`) are skipped.
 ```bash
 git clone <repo> && cd codeine-mcp
 pip install -e '.[dev,postgres]'
-pytest            # 180 tests: skeletons, BM25, impact, patch rejection,
+python scripts/warm_parsers.py   # once, with network: fills the grammar cache
+CODEINE_OFFLINE=1 pytest         # then the suite runs with no network at all
+pytest            # 183 tests: skeletons, BM25, impact, patch rejection,
                    # pruning, connectors, cross-OS guarantees, reversible
                    # anonymization (round trip, scopes, detectors, CLI) — all offline
                    # 242 tests on the codex/cti-session-hud branch

@@ -344,3 +344,40 @@ class TestCrossOS:
                 if "os.path.join" in line or _re.search(r'"\s*\+\s*"/"\s*\+', line):
                     offenders.append(f"{fname}:{i}: {line.strip()}")
         assert not offenders, f"path violations: {offenders}"
+
+
+# --------------------------------------------------------------------------
+# Offline grammar handling
+# --------------------------------------------------------------------------
+
+class TestOfflineGrammars:
+    """The suite must never depend on the network to load a grammar."""
+
+    def test_offline_mode_refuses_to_download(self, monkeypatch):
+        monkeypatch.setattr(parser, "_OFFLINE", True, raising=False)
+        monkeypatch.setattr(parser._language_pack, "get_language_cache_only",
+                            lambda name: (_ for _ in ()).throw(RuntimeError("cache miss")),
+                            raising=False)
+        monkeypatch.setattr(parser._language_pack, "get_parser",
+                            lambda name: (_ for _ in ()).throw(AssertionError("network path used")),
+                            raising=False)
+        with pytest.raises(parser.GrammarUnavailable):
+            parser._acquire_parser("python")
+
+    def test_online_mode_falls_back_to_the_pack(self, monkeypatch):
+        monkeypatch.setattr(parser, "_OFFLINE", False, raising=False)
+        monkeypatch.setattr(parser._language_pack, "get_language_cache_only",
+                            lambda name: (_ for _ in ()).throw(RuntimeError("cache miss")),
+                            raising=False)
+        sentinel = object()
+        monkeypatch.setattr(parser._language_pack, "get_parser", lambda name: sentinel, raising=False)
+        assert parser._acquire_parser("python") is sentinel
+
+    def test_warmed_cache_loads_without_downloading(self, monkeypatch):
+        # run scripts/warm_parsers.py first; a download here means the cache is cold
+        monkeypatch.setattr(parser._language_pack, "get_parser",
+                            lambda name: (_ for _ in ()).throw(AssertionError("download attempted")),
+                            raising=False)
+        parser._parser_cache.pop("python", None)
+        tree = parser.get_cached_parser("python").parse(b"def f():\n    return 1\n")
+        assert tree.root_node is not None

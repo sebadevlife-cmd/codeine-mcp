@@ -12,7 +12,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tree_sitter_language_pack import get_parser
+import tree_sitter_language_pack as _language_pack
+from tree_sitter import Parser
 
 # --------------------------------------------------------------------------
 # Language maps
@@ -149,13 +150,41 @@ class Symbol:
 # Helpers
 # --------------------------------------------------------------------------
 
+# ``tree-sitter-language-pack`` >= 1.0 downloads each grammar on first use and
+# keeps it in a user cache. A cold cache therefore means a network call, which
+# is not acceptable inside a test run or an air-gapped host. When this flag is
+# set we only read the cache and fail loudly on a miss.
+_OFFLINE = os.environ.get("CODEINE_OFFLINE", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+class GrammarUnavailable(RuntimeError):
+    """The grammar is not in the local cache and network access is disabled."""
+
+
 _parser_cache: dict[str, object] = {}
+
+
+def _acquire_parser(lang: str):
+    """Return a parser for *lang*, without any network call when offline."""
+    cache_only = getattr(_language_pack, "get_language_cache_only", None)
+    if cache_only is not None:
+        try:
+            return Parser(cache_only(lang))
+        except GrammarUnavailable:
+            raise
+        except Exception as miss:  # noqa: BLE001 - any cache miss, whatever the binding says
+            if _OFFLINE:
+                raise GrammarUnavailable(
+                    f"grammar '{lang}' is not in the local cache and CODEINE_OFFLINE=1; "
+                    "run `python scripts/warm_parsers.py` once with network access"
+                ) from miss
+    return _language_pack.get_parser(lang)
 
 
 def get_cached_parser(lang: str):
     parser = _parser_cache.get(lang)
     if parser is None:
-        parser = get_parser(lang)
+        parser = _acquire_parser(lang)
         _parser_cache[lang] = parser
     return parser
 
