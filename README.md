@@ -8,12 +8,43 @@
 
 **Codeine** (`codeine-mcp`) lets any LLM — local via Ollama or in the cloud
 (Claude, GPT) — explore, understand and edit codebases, inspect databases and
-analyze APIs while consuming **~90 % fewer tokens**. It replaces "read the
-whole file" workflows with AST-aware surgical operations.
+analyze APIs with much smaller tool results: each call returns 86–99 % less
+text than the raw file, log or search it replaces. It replaces "read the whole
+file" workflows with AST-aware surgical operations.
 
 Since v1.1 it also carries a **reversible anonymization layer**: personal data,
 credentials, tokens and company names can be swapped for opaque tokens before
 they reach a model, a log or a ticket, and restored exactly afterwards.
+
+## What's new
+
+- **Dependency CTI, IoC scan and a session HUD.** Three new MCP tools
+  (`check_package_cti`, `scan_repo_iocs`, `sanitize_external_input`) grow the
+  surface from 15 to 18. Lookups use a 24 h local cache, and an unreachable
+  provider is reported as `unavailable`, never as "safe". A per-session HUD
+  trailer reports tokens saved, the action and the CTI state without adding a
+  message to the model context. These changes are in review in
+  [PR #2](https://github.com/sebadevlife-cmd/codeine-mcp/pull/2).
+- **Security and correctness fixes (same PR).** A patch no longer leaks the
+  SQLite handle, so a workspace stays deletable on Windows (`WinError 32`); the
+  indexer no longer follows symlinks or junctions out of the workspace;
+  `initialize` reports the Codeine version instead of the `mcp` library one;
+  and an IoC scan without a blocklist says that coverage is partial instead of
+  returning nothing. Each fix has a regression test (242 tests on Windows 11 /
+  Python 3.14).
+- **Measured, not promised.** The full method, machine record, raw runs and
+  limitations are published in the
+  [benchmark report](https://github.com/sebadevlife-cmd/codeine-mcp/blob/codex/cti-session-hud/benchmarks/BENCHMARK_REPORT.md).
+  Headline on a small repository: uncached input down 37 %, but total input up
+  1.81× because the agent took 2× the turns. Tool results get smaller; a whole
+  task does not automatically get cheaper. Read the report before quoting a
+  saving.
+- **Connectivity and CI.** All five CTI providers (npm, PyPI, crates.io, OSV,
+  CISA KEV) answer from Windows, and the 12-job matrix (Ubuntu, Windows, macOS ×
+  Python 3.11–3.14) passes on the branch.
+
+**Status:** `main` is v1.2.0 with 15 tools. The 18-tool version with CTI, the
+HUD and the fixes above is in PR #2 and lands on `main` after review.
 
 ## How it saves tokens
 
@@ -268,6 +299,7 @@ pip install -e '.[dev,postgres]'
 pytest            # 180 tests: skeletons, BM25, impact, patch rejection,
                    # pruning, connectors, cross-OS guarantees, reversible
                    # anonymization (round trip, scopes, detectors, CLI) — all offline
+                   # 242 tests on the codex/cti-session-hud branch
 ```
 
 CI runs the full suite on an **ubuntu / macos / windows × Python 3.11/3.12/3.13
