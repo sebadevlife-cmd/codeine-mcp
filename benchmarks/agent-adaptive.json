@@ -1,0 +1,19 @@
+{
+  "config": "adaptive",
+  "status": "not_implemented",
+  "runs": [],
+  "measured_metrics": {
+    "success_rate": "unavailable",
+    "tokens_per_solved_task": "unavailable",
+    "cost_per_solved_task": "unavailable",
+    "latency": "unavailable"
+  },
+  "reason": "Configuration D (dynamic or compact tool exposure) does not exist in the codebase. It was evaluated on design and cost grounds only; see architecture-recommendation.md.",
+  "design_decision": "Not adopted. The measured cost driver is the number of model turns, not the size of the tool schemas (2,146 tokens for 18 tools, 94% of them served from cache in the pilot). A router or lazy discovery adds one model turn and can invalidate the cached prefix, which costs more than the 259 tokens that the three optional tools add.",
+  "prototype_plan": {
+    "branch": "feat/tool-mode-compact (not created)",
+    "mechanism": "CODEINE_TOOL_MODE=compact read once at process start; no per-turn changes",
+    "acceptance": "same success rate with fewer or equal model turns on the 20-task suite",
+    "rejection": "if turns rise or the success rate drops, the prototype is dropped"
+  }
+}

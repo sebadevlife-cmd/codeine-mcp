@@ -1,0 +1,102 @@
+{
+  "config": "control",
+  "summary": {
+    "config": "control",
+    "runs": 3,
+    "solved": 3,
+    "success_rate": 1.0,
+    "median_wall_s": 25.72,
+    "p95_wall_s": 25.72,
+    "median_input_tokens": 75456,
+    "median_cached_input_tokens": 59957,
+    "median_uncached_input_tokens": 15499,
+    "median_output_tokens": 485,
+    "median_reasoning_tokens": 0,
+    "median_total_tokens": 75836,
+    "median_mcp_tool_calls": null,
+    "median_model_turns": 4,
+    "cache_ratio": 0.826,
+    "cost_usd": "unavailable",
+    "cost_note": "ChatGPT plan, not per-token billing; apply your own rates to the token columns."
+  },
+  "runs": [
+    {
+      "config": "control",
+      "task": "T01-architecture",
+      "category": "comprehension",
+      "replicate": 1,
+      "model": "client default (reported in the session log)",
+      "prompt": "Describe the architecture of this repository in at most 15 lines: the main modules, their responsibilities and how data flows between them. Name each file you describe.",
+      "exit_code": 0,
+      "answer_chars": 1512,
+      "answer_head": "Codeine is a Python MCP server that provides AI agents with compact code context, editing tools and security checks. Its main modules live in `src/codeine/`.\n- `pyproject.toml` defines dependencies and CLI entry points. `setup.py` handles local configuration.\n- `app.py` registers additional security and anonymization tools, then starts the server.\n- `server.py` exposes FastMCP tools over stdio and coordinates repository queries, edits and commands.\n- `parser.py` uses Tree-sitter to extract symbols, imports and calls, generate skeletons and validate syntax.\n- `indexer.py` stores parsed metadata incrementally in SQLite/FTS5 for searches, repository maps and dependency analysis.\n- `guard.py` checks proposed edits for security risks before `server.py` writes changes and refreshes the index.\n- `runner.py` executes commands and compresses build, test and diagnostic output.\n- `connectors.py` retrieves and summarizes schemas from external services.\n- `packages.py` checks dependencies and command safety. `iocs.py` scans repositories for threat indicators. Both use `cti_store.py`.\n- `anonymize.py` implements reversible anonymization, exposed through `anonymize_mcp.py` and `anonymize_cli.py`.",
+      "stdout_tail": null,
+      "stderr_tail": "Reading additional input from stdin. Close stdin to start the turn.\n",
+      "wall_s": 39.62,
+      "input_tokens": 86380,
+      "cached_input_tokens": 69646,
+      "output_tokens": 704,
+      "reasoning_output_tokens": 0,
+      "total_tokens": 87084,
+      "mcp_tool_calls": null,
+      "mcp_tools": null,
+      "model_turns": 6,
+      "success": {
+        "passed": true,
+        "detail": "all=True any=True"
+      }
+    },
+    {
+      "config": "control",
+      "task": "T03-find-definition",
+      "category": "definition",
+      "replicate": 1,
+      "model": "client default (reported in the session log)",
+      "prompt": "Find the definition of the function that prunes a successful command log (the success-path summary). Give file:line, its signature and its callers.",
+      "exit_code": 0,
+      "answer_chars": 428,
+      "answer_head": "**Definition:** `src/codeine/runner.py:198`\n\n```python\ndef summarize_success(lines: list[str], tail_n: int = _SUCCESS_TAIL) -> list[str]:\n```\n\n`_SUCCESS_TAIL` defaults to `15` (line 24).\n\n**Direct callers**\n\n| Caller | Call site |\n|---|---|\n| `run_pruned_raw()` | `src/codeine/runner.py:246` |\n| `run()` via a benchmark lambda | `scripts/benchmark_codeine.py:165` |\n\nThe production caller invokes it when `proc.returncode == 0`.",
+      "stdout_tail": null,
+      "stderr_tail": "Reading additional input from stdin. Close stdin to start the turn.\n",
+      "wall_s": 23.03,
+      "input_tokens": 75456,
+      "cached_input_tokens": 59957,
+      "output_tokens": 380,
+      "reasoning_output_tokens": 0,
+      "total_tokens": 75836,
+      "mcp_tool_calls": null,
+      "mcp_tools": null,
+      "model_turns": 4,
+      "success": {
+        "passed": true,
+        "detail": "regex='runner\\\\.py:\\\\d+' found=True"
+      }
+    },
+    {
+      "config": "control",
+      "task": "T06-dependencies",
+      "category": "dependencies",
+      "replicate": 1,
+      "model": "client default (reported in the session log)",
+      "prompt": "List the modules that src/codeine/indexer.py imports from this project and from the standard library, and say which of them pull in third-party packages.",
+      "exit_code": 0,
+      "answer_chars": 903,
+      "answer_head": "[`src/codeine/indexer.py`](src/codeine/indexer.py#L21-L30) imports one project module and six standard-library modules.\n\n| Module | Origin | Third-party dependencies |\n|---|---|---|\n| `codeine.parser` (`.parser`) | Project | `tree-sitter-language-pack` |\n| `__future__` | Standard library | None |\n| `hashlib` | Standard library | None |\n| `json` | Standard library | None |\n| `sqlite3` | Standard library | None |\n| `pathlib` | Standard library | None |\n| `re` | Standard library | None |\n\n**Only `codeine.parser` pulls in third-party packages.** It provides `extract_imports`, `extract_symbols`, and `lang_for_path` to the indexer and imports `get_parser` from `tree_sitter_language_pack` at [parser.py:15](src/codeine/parser.py#L15).\n\nThe project declares both `tree-sitter-language-pack` and `tree-sitter` in [pyproject.toml](pyproject.toml#L29-L30).\n\n`indexer.py` has no direct third-party imports.",
+      "stdout_tail": null,
+      "stderr_tail": "Reading additional input from stdin. Close stdin to start the turn.\n",
+      "wall_s": 25.72,
+      "input_tokens": 53496,
+      "cached_input_tokens": 48330,
+      "output_tokens": 485,
+      "reasoning_output_tokens": 0,
+      "total_tokens": 53981,
+      "mcp_tool_calls": null,
+      "mcp_tools": null,
+      "model_turns": 4,
+      "success": {
+        "passed": true,
+        "detail": "all=True any=True"
+      }
+    }
+  ]
+}
