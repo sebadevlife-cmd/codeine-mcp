@@ -27,25 +27,36 @@ def tokens(value: str) -> int:
     return len(encoder().encode_ordinary(value))
 
 
-def timed(fn, runs: int = 5):
+def timed(fn, runs: int = 15):
     timings = []
     result = None
     for _ in range(runs):
         start = time.perf_counter()
         result = fn()
         timings.append((time.perf_counter() - start) * 1000)
-    return result, round(statistics.median(timings), 3)
+    return result, timings
 
 
-def metric(name: str, action, original: str, runs: int = 5):
-    result, median_ms = timed(action, runs)
+def percentile(values, fraction):
+    """Nearest-rank percentile; sample sizes here do not support p99."""
+    ordered = sorted(values)
+    index = min(len(ordered) - 1, max(0, round(fraction * len(ordered)) - 1))
+    return round(ordered[index], 3)
+
+
+def metric(name: str, action, original: str, runs: int = 15):
+    result, timings = timed(action, runs)
     if not isinstance(result, str):
         raise TypeError(f"{name} must return text")
     raw_tokens = tokens(original)
     result_tokens = tokens(result)
     return {
         "task": name,
-        "median_ms": median_ms,
+        "runs": len(timings),
+        "median_ms": round(statistics.median(timings), 3),
+        "p95_ms": percentile(timings, 0.95),
+        "min_ms": round(min(timings), 3),
+        "p99_note": "not reported: fewer than 100 samples",
         "raw_reference_tokens": raw_tokens,
         "tool_result_tokens": result_tokens,
         "reference_reduction_pct": (
@@ -116,7 +127,10 @@ def run():
         indexed = indexer.ensure_index(root)
         report["cold_index_ms"] = round((time.perf_counter() - start) * 1000, 3)
         report["indexed_symbols"] = indexed["symbols"]
-        _, report["warm_index_median_ms"] = timed(lambda: indexer.ensure_index(root))
+        _, warm = timed(lambda: indexer.ensure_index(root))
+        report["warm_index_median_ms"] = round(statistics.median(warm), 3)
+        report["warm_index_p95_ms"] = percentile(warm, 0.95)
+        report["cold_index_runs"] = 1
         module = paths[42].read_text(encoding="utf-8")
         cases = [
             ("repo_map", lambda: server.repo_map(str(root), 1500), raw_all),

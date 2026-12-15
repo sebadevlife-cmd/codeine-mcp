@@ -15,3 +15,10 @@ venv/
 .mypy_cache/
 .idea/
 .vscode/
+
+# Agent benchmark raw records: bulky, machine-specific, reproducible locally
+benchmarks/runs/
+benchmarks/sessions/
+
+# Local agent scratch
+.freebuff/
