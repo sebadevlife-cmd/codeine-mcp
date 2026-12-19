@@ -302,7 +302,8 @@ def test_large_input_stays_linear():
     assert elapsed < 30, elapsed
 
 
-def test_mcp_tool_functions_return_the_documented_json():
+def test_mcp_tool_functions_return_the_documented_json(monkeypatch):
+    monkeypatch.setenv("CODEINE_ANON_ALLOW_REVEAL", "1")
     payload = json.loads(anonymize_mcp.anonymize_text("mail juan@example.com", scope="s", types=["EMAIL"]))
     assert set(payload) == {"text", "count", "entities", "key_fingerprint"}
     assert payload["count"] == 1
@@ -316,7 +317,8 @@ def test_mcp_tool_functions_return_the_documented_json():
     assert "juan@example.com" not in anonymize_mcp.detect_sensitive("mail juan@example.com")
 
 
-def test_register_tools_adds_the_three_tools_without_the_instance_decorator():
+def test_register_tools_adds_only_safe_tools_by_default(monkeypatch):
+    monkeypatch.delenv("CODEINE_ANON_ALLOW_REVEAL", raising=False)
     mcp = FastMCP("test")
 
     def spy(*args, **kwargs):
@@ -325,17 +327,27 @@ def test_register_tools_adds_the_three_tools_without_the_instance_decorator():
     mcp.tool = spy
     anonymize_mcp.register_tools(mcp)
     names = {tool.name for tool in asyncio.run(mcp.list_tools())}
+    assert names == {"anonymize_text", "detect_sensitive"}
+
+
+def test_register_tools_adds_reveal_only_when_enabled(monkeypatch):
+    monkeypatch.setenv("CODEINE_ANON_ALLOW_REVEAL", "1")
+    mcp = FastMCP("test")
+    anonymize_mcp.register_tools(mcp)
+    names = {tool.name for tool in asyncio.run(mcp.list_tools())}
     assert {"anonymize_text", "reveal_text", "detect_sensitive"} <= names
 
 
 def test_app_main_exposes_all_tools_and_the_usage_rule(monkeypatch):
+    monkeypatch.delenv("CODEINE_ANON_ALLOW_REVEAL", raising=False)
     launched = []
     monkeypatch.setattr(server, "main", lambda: launched.append(True))
     app.main()
     assert launched == [True]
     names = {tool.name for tool in asyncio.run(server.mcp.list_tools())}
-    assert len(names) == 15
-    assert {"anonymize_text", "reveal_text", "detect_sensitive"} <= names
+    assert len(names) == 14
+    assert {"anonymize_text", "detect_sensitive"} <= names
+    assert "reveal_text" not in names
     assert "get_file_skeleton" in names
     assert "anonymize_text" in (server.mcp.instructions or "")
 

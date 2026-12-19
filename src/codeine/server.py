@@ -146,8 +146,36 @@ mcp.tool = _tool_with_logging
 # Internal helpers (pathlib-only, containment-enforced)
 # --------------------------------------------------------------------------
 
+WORKSPACE_ROOTS_ENV = "CODEINE_WORKSPACE_ROOTS"
+
+
+def _allowed_roots() -> list[Path]:
+    """Workspace roots the server may touch (S4).
+
+    CODEINE_WORKSPACE_ROOTS is an os.pathsep-separated list of directories.
+    When it is unset, only the server's current working directory is allowed.
+    """
+    raw = os.environ.get(WORKSPACE_ROOTS_ENV, "")
+    entries = [item for item in raw.split(os.pathsep) if item.strip()]
+    roots: list[Path] = []
+    for entry in entries:
+        try:
+            roots.append(Path(entry).expanduser().resolve())
+        except OSError:
+            continue
+    return roots or [Path.cwd().resolve()]
+
+
 def _abs(root: str | Path) -> Path:
-    return Path(root if root else ".").resolve()
+    candidate = Path(root if root else ".").expanduser().resolve()
+    roots = _allowed_roots()
+    if not any(candidate == allowed or candidate.is_relative_to(allowed)
+               for allowed in roots):
+        allowed_text = os.pathsep.join(str(path) for path in roots)
+        raise ValueError(
+            f"workspace_root {candidate} is outside allowed roots "
+            f"({allowed_text}); set {WORKSPACE_ROOTS_ENV} to allow it")
+    return candidate
 
 
 def _resolve(root: str | Path, file_path: str | Path) -> tuple[Path, Path]:
@@ -372,15 +400,22 @@ _TEXT_MAX_BYTES = 1_000_000
 
 def _iter_text_files(root: Path, glob: str):
     patterns = [g.strip() for g in glob.split(",") if g.strip()]
+    visited: set[Path] = set()
     stack = [root]
     while stack:
         directory = stack.pop()
         try:
+            key = directory.resolve()
+            if key in visited:
+                continue
+            visited.add(key)
             entries = sorted(directory.iterdir(), reverse=True)
         except OSError:
             continue
         for entry in entries:
             try:
+                if entry.is_symlink():
+                    continue  # never follow links outside the workspace (S6)
                 if entry.is_dir():
                     if entry.name not in indexer.IGNORED_DIRS:
                         stack.append(entry)
@@ -791,8 +826,11 @@ def run_pruned_command(command: str, workspace_root: str = ".",
     """Run a shell command (tests/build/lint) with cleaned, pruned output:
     ANSI and third-party stack frames removed, repeats folded; success ->
     summary + last `tail` lines; failure -> head + error lines + tail."""
-    text, raw_chars = runner.run_pruned_raw(command, str(_abs(workspace_root)),
-                                            timeout, tail)
+    try:
+        root = _abs(workspace_root)
+    except ValueError as exc:
+        return f"[ERROR] {exc}"
+    text, raw_chars = runner.run_pruned_raw(command, str(root), timeout, tail)
     _note_baseline(raw_chars)
     return text
 
@@ -803,8 +841,11 @@ def inspect_external_schema(service: str, target: str = "",
     """Distilled schemas from .env credentials: supabase/postgres, odoo,
     wordpress, typeform; n8n (target = exported workflow JSON). service=""
     lists active ones. `target` filters table/model/form."""
-    return connectors.inspect_external_schema(service, target,
-                                              str(_abs(workspace_root)))
+    try:
+        root = _abs(workspace_root)
+    except ValueError as exc:
+        return f"[ERROR] {exc}"
+    return connectors.inspect_external_schema(service, target, str(root))
 
 
 @mcp.tool()

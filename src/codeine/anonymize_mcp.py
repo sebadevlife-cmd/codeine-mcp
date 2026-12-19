@@ -3,21 +3,29 @@
 from __future__ import annotations
 
 import json
+import os
 
 from mcp.server.fastmcp import FastMCP
 
 from . import anonymize as core
+
+REVEAL_ENV = "CODEINE_ANON_ALLOW_REVEAL"
 
 ANONYMIZE_INSTRUCTIONS = """\
 ANONIMIZACIÓN REVERSIBLE / PSEUDONIMIZACIÓN (usar SIEMPRE que sea necesario): antes de enviar,
 registrar o pegar datos sensibles (identidades, documentos fiscales, salud, finanzas/IBAN/tarjetas,
 credenciales, tokens, cookies, IPs/MAC, ubicaciones, empresas o clientes) a un modelo externo,
 log, ticket, issue, commit o a un tercero, llama a `anonymize_text`; devuelve tokens opacos
-reversibles. Restaura los originales con `reveal_text` únicamente en el destino final de confianza.
-Usa `detect_sensitive` para auditar un texto sin exponer los valores. Nunca escribas secretos en
-claro."""
+reversibles. Restaura los originales solo fuera del agente con la CLI `codeine-anonymize reveal`
+(en el destino final de confianza). Usa `detect_sensitive` para auditar un texto sin exponer los
+valores. Nunca escribas secretos en claro."""
 
-ANON_TOOLS = ("anonymize_text", "reveal_text", "detect_sensitive")
+ANON_TOOLS = ("anonymize_text", "detect_sensitive")
+
+
+def reveal_enabled() -> bool:
+    """MCP reveal is opt-in; the agent must not get plaintext back by default (S2)."""
+    return os.environ.get(REVEAL_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _entity(entity: core.Entity) -> dict:
@@ -51,9 +59,13 @@ def anonymize_text(
 def reveal_text(text: str, scope: str = "") -> str:
     """Restore the original values behind every reversible token produced by anonymize_text.
 
-    Returns JSON {"text", "revealed", "unrevealed", "key_fingerprint"}. Tokens made with another
-    scope or key stay untouched and are counted as unrevealed.
+    Disabled unless CODEINE_ANON_ALLOW_REVEAL=1. Prefer the CLI `codeine-anonymize reveal`.
+    Returns JSON {"text", "revealed", "unrevealed", "key_fingerprint"}.
     """
+    if not reveal_enabled():
+        raise PermissionError(
+            f"reveal_text is disabled by default (S2); use `codeine-anonymize reveal` "
+            f"or set {REVEAL_ENV}=1 to expose it to the model")
     restored, revealed, unrevealed = core.reveal(text, scope=scope)
     return json.dumps(
         {
@@ -77,14 +89,19 @@ def detect_sensitive(text: str, types: list[str] | None = None, extra_terms: lis
 
 
 def register_tools(mcp) -> None:
-    """Attach the anonymization layer to a FastMCP instance: three tools plus their usage rule.
+    """Attach the anonymization layer to a FastMCP instance: two tools by default (S2).
 
-    Tools are registered through the class method on purpose: instance-level decorators that log
+    `reveal_text` is only exposed when CODEINE_ANON_ALLOW_REVEAL is truthy. Tools are
+    registered through the class method on purpose: instance-level decorators that log
     call arguments must never receive the raw sensitive text these tools handle.
     """
 
-    tools = {"anonymize_text": anonymize_text, "reveal_text": reveal_text, "detect_sensitive": detect_sensitive}
-    for name in ANON_TOOLS:
+    tools = {"anonymize_text": anonymize_text, "detect_sensitive": detect_sensitive}
+    names = list(ANON_TOOLS)
+    if reveal_enabled():
+        tools["reveal_text"] = reveal_text
+        names.append("reveal_text")
+    for name in names:
         FastMCP.tool(mcp, name=name)(tools[name])
     target = getattr(mcp, "_mcp_server", mcp)
     target.instructions = f"{mcp.instructions or ''}\n\n{ANONYMIZE_INSTRUCTIONS}".strip()

@@ -15,12 +15,18 @@ import ipaddress
 import os
 import re
 import secrets
-import time
+import shutil
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
 SEP = "\x1f"
+
+KEYRING_TARGET_ENV = "CODEINE_ANON_KEYRING_TARGET"
+DEFAULT_KEYRING_TARGET = "codeine-anon/master"
+KEYRING_SERVICE = "codeine-anon"
 
 TOKEN_RE = re.compile(r"\[([A-Z][A-Z0-9_]*?)_([0-9a-f]{12})\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{22})\]")
 
@@ -99,10 +105,11 @@ def _decode_secret(secret: str) -> bytes:
     return hashlib.sha256(("codeine-anon-passphrase:" + stripped).encode("utf-8")).digest()
 
 
-def _key_file_path() -> Path:
-    custom = os.environ.get("CODEINE_ANON_KEY_FILE")
-    if custom:
-        return Path(custom).expanduser()
+class _StoreUnavailable(Exception):
+    """The operating system credential store cannot be used on this machine."""
+
+
+def _legacy_key_file() -> Path:
     return Path.home() / ".codeine" / "anon.key"
 
 
@@ -121,28 +128,280 @@ def _load_key_file(path: Path) -> bytes:
     secret = secrets.token_hex(32)
     try:
         handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
-        for _ in range(100):
-            existing = _read_key_file(path)
-            if existing:
-                return _decode_secret(existing)
-            time.sleep(0.02)
-        raise AnonymizeError(f"Key file {path} is empty and never became readable")
+    except FileExistsError as exc:
+        existing = _read_key_file(path)
+        if existing:
+            return _decode_secret(existing)
+        raise AnonymizeError(f"Key file {path} exists but is empty") from exc
     with os.fdopen(handle, "w", encoding="utf-8") as stream:
         stream.write(secret + "\n")
     return bytes.fromhex(secret)
 
 
+def keyring_target() -> str:
+    """Entry name used in the operating system credential store."""
+
+    return os.environ.get(KEYRING_TARGET_ENV, "").strip() or DEFAULT_KEYRING_TARGET
+
+
+def _store_backend() -> str | None:
+    """Name of the available system credential store, or ``None``."""
+
+    if sys.platform == "win32":
+        return "windows"
+    if sys.platform == "darwin":
+        return "macos" if shutil.which("security") else None
+    if sys.platform.startswith("linux"):
+        return "libsecret" if shutil.which("secret-tool") else None
+    return None
+
+
+_win_api_cache: tuple | None = None
+
+
+def _windows_api() -> tuple:
+    global _win_api_cache
+    if _win_api_cache is None:
+        import ctypes
+        from ctypes import wintypes
+
+        class _FileTime(ctypes.Structure):
+            _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+        class _CredentialW(ctypes.Structure):
+            _fields_ = [
+                ("Flags", wintypes.DWORD),
+                ("Type", wintypes.DWORD),
+                ("TargetName", wintypes.LPWSTR),
+                ("Comment", wintypes.LPWSTR),
+                ("LastWritten", _FileTime),
+                ("CredentialBlobSize", wintypes.DWORD),
+                ("CredentialBlob", ctypes.POINTER(ctypes.c_ubyte)),
+                ("Persist", wintypes.DWORD),
+                ("AttributeCount", wintypes.DWORD),
+                ("Attributes", ctypes.c_void_p),
+                ("TargetAlias", wintypes.LPWSTR),
+                ("UserName", wintypes.LPWSTR),
+            ]
+
+        advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+        advapi.CredReadW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.POINTER(_CredentialW)),
+        ]
+        advapi.CredReadW.restype = wintypes.BOOL
+        advapi.CredWriteW.argtypes = [ctypes.POINTER(_CredentialW), wintypes.DWORD]
+        advapi.CredWriteW.restype = wintypes.BOOL
+        advapi.CredDeleteW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
+        advapi.CredDeleteW.restype = wintypes.BOOL
+        advapi.CredFree.argtypes = [ctypes.c_void_p]
+        advapi.CredFree.restype = None
+        _win_api_cache = (ctypes, _CredentialW, advapi)
+    return _win_api_cache
+
+
+_CRED_TYPE_GENERIC = 1
+_CRED_PERSIST_LOCAL_MACHINE = 2
+_ERROR_NOT_FOUND = 1168
+
+
+def _windows_read(target: str) -> str:
+    ctypes, credential_type, advapi = _windows_api()
+    pointer = ctypes.POINTER(credential_type)()
+    if not advapi.CredReadW(target, _CRED_TYPE_GENERIC, 0, ctypes.byref(pointer)):
+        error = ctypes.get_last_error()
+        if error == _ERROR_NOT_FOUND:
+            return ""
+        raise _StoreUnavailable(f"CredReadW failed with error {error}")
+    try:
+        credential = pointer.contents
+        raw = ctypes.string_at(credential.CredentialBlob, credential.CredentialBlobSize)
+        return raw.decode("utf-16-le").strip()
+    finally:
+        advapi.CredFree(pointer)
+
+
+def _windows_write(target: str, secret: str) -> None:
+    ctypes, credential_type, advapi = _windows_api()
+    data = secret.encode("utf-16-le")
+    blob = (ctypes.c_ubyte * len(data)).from_buffer_copy(data)
+    credential = credential_type()
+    credential.Type = _CRED_TYPE_GENERIC
+    credential.TargetName = target
+    credential.CredentialBlobSize = len(data)
+    credential.CredentialBlob = ctypes.cast(blob, ctypes.POINTER(ctypes.c_ubyte))
+    credential.Persist = _CRED_PERSIST_LOCAL_MACHINE
+    credential.UserName = "codeine"
+    if not advapi.CredWriteW(ctypes.byref(credential), 0):
+        raise _StoreUnavailable(f"CredWriteW failed with error {ctypes.get_last_error()}")
+
+
+def _windows_delete(target: str) -> bool:
+    ctypes, _credential_type, advapi = _windows_api()
+    if advapi.CredDeleteW(target, _CRED_TYPE_GENERIC, 0):
+        return True
+    error = ctypes.get_last_error()
+    if error == _ERROR_NOT_FOUND:
+        return False
+    raise _StoreUnavailable(f"CredDeleteW failed with error {error}")
+
+
+def _macos_read(target: str) -> str:
+    proc = subprocess.run(
+        ["security", "find-generic-password", "-s", KEYRING_SERVICE, "-a", target, "-w"],
+        capture_output=True, text=True, check=False,
+    )
+    if proc.returncode == 0:
+        return proc.stdout.strip()
+    if proc.returncode == 44:
+        return ""
+    raise _StoreUnavailable(proc.stderr.strip() or f"security exited with {proc.returncode}")
+
+
+def _macos_write(target: str, secret: str) -> None:
+    proc = subprocess.run(
+        ["security", "add-generic-password", "-U", "-s", KEYRING_SERVICE, "-a", target, "-w", secret],
+        capture_output=True, text=True, check=False,
+    )
+    if proc.returncode != 0:
+        raise _StoreUnavailable(proc.stderr.strip() or f"security exited with {proc.returncode}")
+
+
+def _macos_delete(target: str) -> bool:
+    proc = subprocess.run(
+        ["security", "delete-generic-password", "-s", KEYRING_SERVICE, "-a", target],
+        capture_output=True, text=True, check=False,
+    )
+    return proc.returncode == 0
+
+
+def _libsecret_read(target: str) -> str:
+    proc = subprocess.run(
+        ["secret-tool", "lookup", "service", KEYRING_SERVICE, "account", target],
+        capture_output=True, text=True, check=False,
+    )
+    if proc.returncode == 0:
+        return proc.stdout.strip()
+    if not proc.stderr.strip():
+        return ""
+    raise _StoreUnavailable(proc.stderr.strip())
+
+
+def _libsecret_write(target: str, secret: str) -> None:
+    proc = subprocess.run(
+        ["secret-tool", "store", "--label", f"{KEYRING_SERVICE} ({target})",
+         "service", KEYRING_SERVICE, "account", target],
+        input=secret, capture_output=True, text=True, check=False,
+    )
+    if proc.returncode != 0:
+        raise _StoreUnavailable(proc.stderr.strip() or f"secret-tool exited with {proc.returncode}")
+
+
+def _libsecret_delete(target: str) -> bool:
+    proc = subprocess.run(
+        ["secret-tool", "clear", "service", KEYRING_SERVICE, "account", target],
+        capture_output=True, text=True, check=False,
+    )
+    return proc.returncode == 0
+
+
+_STORE_FUNCTIONS = {
+    "windows": (_windows_read, _windows_write, _windows_delete),
+    "macos": (_macos_read, _macos_write, _macos_delete),
+    "libsecret": (_libsecret_read, _libsecret_write, _libsecret_delete),
+}
+
+
+def _store_functions() -> tuple | None:
+    return _STORE_FUNCTIONS.get(_store_backend() or "")
+
+
+def _store_read(target: str) -> str:
+    functions = _store_functions()
+    if functions is None:
+        raise _StoreUnavailable("no system credential store is available")
+    return functions[0](target)
+
+
+def _store_write(target: str, secret: str) -> None:
+    functions = _store_functions()
+    if functions is None:
+        raise _StoreUnavailable("no system credential store is available")
+    functions[1](target, secret)
+
+
+def _store_delete(target: str) -> bool:
+    functions = _store_functions()
+    return functions[2](target) if functions else False
+
+
+def delete_stored_key(target: str | None = None) -> bool:
+    """Remove the key from the system credential store (rotation/reset helper)."""
+
+    return _store_delete(target or keyring_target())
+
+
+def _store_error(backend: str, action: str, exc: Exception) -> AnonymizeError:
+    return AnonymizeError(
+        f"No anonymization key available: cannot {action} the {backend} credential store ({exc}); "
+        "set CODEINE_ANON_KEY"
+    )
+
+
+def _remove_legacy_key_file(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
 def load_key() -> bytes:
-    """Return the master key: ``CODEINE_ANON_KEY`` or the local key file."""
+    """Return the master key.
+
+    Order: ``CODEINE_ANON_KEY``, an explicit ``CODEINE_ANON_KEY_FILE``, then the
+    operating system credential store. ``~/.codeine/anon.key`` is never written;
+    a leftover file is read only to migrate its key into an empty store, and is
+    deleted in every case.
+    """
 
     from_env = os.environ.get("CODEINE_ANON_KEY", "").strip()
     if from_env:
         return _decode_secret(from_env)
+    custom = os.environ.get("CODEINE_ANON_KEY_FILE", "").strip()
+    if custom:
+        try:
+            return _load_key_file(Path(custom).expanduser())
+        except OSError as exc:
+            raise AnonymizeError(
+                f"No anonymization key available: cannot use CODEINE_ANON_KEY_FILE {custom} ({exc}); "
+                "set CODEINE_ANON_KEY"
+            ) from exc
+    backend = _store_backend()
+    if backend is None:
+        raise AnonymizeError(
+            "No anonymization key available: set CODEINE_ANON_KEY, set "
+            "CODEINE_ANON_KEY_FILE, or install a system credential store"
+        )
+    target = keyring_target()
     try:
-        return _load_key_file(_key_file_path())
-    except OSError as exc:
-        raise AnonymizeError("No anonymization key available: set CODEINE_ANON_KEY") from exc
+        stored = _store_read(target)
+    except _StoreUnavailable as exc:
+        raise _store_error(backend, "read", exc) from exc
+    legacy = _legacy_key_file()
+    if stored:
+        _remove_legacy_key_file(legacy)
+        return _decode_secret(stored)
+    try:
+        existing = _read_key_file(legacy)
+    except OSError:
+        existing = ""
+    secret = existing or secrets.token_hex(32)
+    try:
+        _store_write(target, secret)
+    except _StoreUnavailable as exc:
+        raise _store_error(backend, "write", exc) from exc
+    if existing:
+        _remove_legacy_key_file(legacy)
+    return _decode_secret(secret)
 
 
 def _current_keys() -> _Keys:

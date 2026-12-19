@@ -108,16 +108,25 @@ def _ensure_self_gitignore(codeine_dir: Path) -> None:
 # --------------------------------------------------------------------------
 
 def _iter_source_files(root: Path) -> list[Path]:
+    """List source files without following symlinks or revisiting directories (S6)."""
+    root = root.resolve()
     found: list[Path] = []
+    visited: set[Path] = set()
     stack: list[Path] = [root]
     while stack:
         directory = stack.pop()
         try:
+            key = directory.resolve()
+            if key in visited:
+                continue
+            visited.add(key)
             entries = sorted(directory.iterdir())
         except OSError:
             continue  # permission errors etc. - never crash the indexer
-        for entry in entries:
+        for entry in sorted(entries, reverse=True):
             try:
+                if entry.is_symlink():
+                    continue  # a link can escape the root or create cycles
                 if entry.is_dir():
                     if entry.name not in IGNORED_DIRS:
                         stack.append(entry)

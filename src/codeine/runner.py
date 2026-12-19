@@ -18,6 +18,7 @@ The header reports raw vs. returned line counts so savings are visible.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 
@@ -211,6 +212,16 @@ def summarize_success(lines: list[str], tail_n: int = _SUCCESS_TAIL) -> list[str
     return out
 
 
+_SECRET_ENV_PREFIX = "CODEINE_ANON_"
+
+
+def child_env(source: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment for shell commands: never inherit anonymization secrets (S1)."""
+    env = dict(os.environ if source is None else source)
+    return {key: value for key, value in env.items()
+            if not key.upper().startswith(_SECRET_ENV_PREFIX)}
+
+
 def run_pruned_raw(command: str, workspace_root: str = ".", timeout: int = 30,
                    tail: int = _SUCCESS_TAIL) -> tuple[str, int]:
     """Like :func:`run_pruned` but also returns the raw transcript size."""
@@ -220,6 +231,7 @@ def run_pruned_raw(command: str, workspace_root: str = ".", timeout: int = 30,
             cwd=workspace_root,
             shell=True,
             capture_output=True,
+            env=child_env(),
             timeout=max(1, min(timeout, 600)),
         )
     except subprocess.TimeoutExpired as exc:

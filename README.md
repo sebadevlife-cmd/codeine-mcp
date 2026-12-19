@@ -1,7 +1,7 @@
 # 🧬 Codeine — Universal MCP Server for LLM Context Offloading + Reversible Anonymization
 
 [![CI](https://github.com/sebadevlife-cmd/codeine-mcp/actions/workflows/ci.yml/badge.svg)](../../actions)
-[![Tests](https://img.shields.io/badge/tests-183%2F183-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-197%2F197-brightgreen)]()
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)]()
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-green)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)]()
@@ -85,11 +85,15 @@ Reveal   Contacto: María José de la Torre, maria.torre@acme.es, OPENAI_API_KEY
 | Self-contained | Standard library only (`hmac`, `hashlib`): no new dependency, no compilation, same offline story as the rest of Codeine |
 
 **Key** — resolved in this order: `CODEINE_ANON_KEY` (hex, base64url or a
-passphrase) → the key file at `CODEINE_ANON_KEY_FILE` (default
-`~/.codeine/anon.key`, created automatically with 32 random bytes and mode
-`0600`). `key_fingerprint` in every response tells you which key is in play,
-so you can confirm two machines share one. Lose the key and the tokens stay
-opaque — by design.
+passphrase) → an explicit `CODEINE_ANON_KEY_FILE` → the operating system
+credential store (Windows Credential Manager, macOS Keychain or Linux
+Secret Service via `secret-tool`), entry `codeine-anon/master` (override with
+`CODEINE_ANON_KEYRING_TARGET`). The first run generates 32 random bytes and
+saves them in the store; it never creates `~/.codeine/anon.key`. A leftover
+`~/.codeine/anon.key` is read only to migrate its key into an empty store, and
+is deleted; if the store already has a key, the stale file is discarded. `key_fingerprint` in every
+response tells you which key is in play, so you can confirm two machines share
+one. Lose the key and the tokens stay opaque — by design.
 
 **What it detects** (validated, to keep ordinary text and code untouched):
 
@@ -127,6 +131,16 @@ needed** (no gcc, no MSVC):
 
 A compiler is only ever required on exotic platforms/interpreters where pip
 cannot find a prebuilt wheel — the three OSes above always have them.
+
+## Environment variables
+
+| Variable | Default | Effect |
+|---|---|---|
+| `CODEINE_ANON_KEY` | unset | Master key (hex, base64url or passphrase). Wins over every store. |
+| `CODEINE_ANON_KEY_FILE` | unset | Explicit key file; created with mode `0600` if missing. Use it in containers with no credential store. |
+| `CODEINE_ANON_KEYRING_TARGET` | `codeine-anon/master` | Entry name in the operating system credential store. |
+| `CODEINE_ANON_ALLOW_REVEAL` | off | Set `1` to expose `reveal_text` to MCP clients and let its function reveal. Off by default: the model cannot restore originals. Use the local CLI `codeine-anonymize reveal` instead. |
+| `CODEINE_WORKSPACE_ROOTS` | server working directory | Directories the tools may touch, separated by the OS path separator (`;` on Windows, `:` on POSIX). Any `workspace_root` outside these roots is rejected with `[ERROR] ... outside allowed roots`. Set it to the project folders you trust. |
 
 ## Install
 
